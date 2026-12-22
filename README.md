@@ -1,232 +1,93 @@
-# Kenshi 浮空平台 Mod
+# Kenshi Sky Fortress / 巨型浮空基地 (`FloatingBaseMovementLab`)
 
-当前已按用户要求暂停开发，完整移动基地目标尚未完成。
+![Kenshi Sky Fortress](release/steam/preview_1024.jpg)
 
-- 最新设施开发版：**0.0.104-development**，135组离线回归与原生／导入／FCS核验通过后打包；现已按用户要求安装供测试，未经完整游戏验证。
-- 实际游戏安装：**0.0.104 设施开发版**，旧45.9已备份，设置／面板位置保留。[本轮测试](docs/104安装与本轮测试.md)。开发仍暂停，用户自行启动和测试游戏。
-- [成果与暂停交接](docs/项目成果与交接总览.md)：已验证、开发中、未完成、下一轮测试及全部产物位置。
-- [文档索引](docs/文档索引.md)：按主题整理全部文档。
-- [整体实施计划](docs/载具驾驶整体计划.md)：已确认需求、实现阶段与原始续接记录。
-- 最新包及SHA256清单：`build/packages/`；确切源码快照见`build/MovementLab/release/development.json`。
+A drivable, buildable, live-crew mobile airship base mod & native C++ `RE_Kenshi` plugin for Steam **Kenshi** (1.0.65 x64).
 
-本机重新构建：`& .\build.ps1 -Target MovementLab -RunTests`；核验：`python -X utf8 build/research/verify_movement_lab.py`。使用现有v100 x64／Windows SDK7.1及deps中的KenshiLib／Boost；不要随意换ABI。源码文档包不包含专有工具链／游戏依赖或全部历史前代快照，完整核验仍依赖本工作区。
+适用于 Steam 版《Kenshi》（1.0.65 64 位）的**可建造、可居住、全地形自由飞行移动空中堡垒** Mod 与 `RE_Kenshi` 原生 C++ 插件。
+
+- **Latest Release / 最新版本**: [**v0.0.46.189**](https://github.com/lihang8888/kenshi-sky-fortress/releases/tag/v0.0.46.189)
+- **Direct Download / 整合包下载**: [FloatingBaseMovementLab-0.0.46.189.zip](https://github.com/lihang8888/kenshi-sky-fortress/releases/download/v0.0.46.189/FloatingBaseMovementLab-0.0.46.189.zip)
 
 ---
 
-以下为早期入门与实验历史，包含旧版本及旧限制。历史中的“当前”不覆盖上面的实际状态。
-
-# Kenshi 悬浮基地：入门与实验路线
-
-更新：2026-11-06
-
-当前版本 **0.0.35**：独立驾驶台，支持持续六向/组合斜向移动、0.5–8实时调速、坐标航点与可选Ctrl＋右键航点、途中改向与立即停航。复用已由用户验证的六人共享甲板导航，新增控制层与界面仍待游戏实测。当前目标 **Steam 1.0.65 / ReKenshi**。
-
-[驾驶原型使用与测试](docs/0.0.35自由驾驶原型.md)；[多人功能与性能预算](docs/0.0.33多人甲板与性能预算.md)。航点沿直线飞行并保持高度；仍使用空平台，自动避障、旋转、区域流送与设施尚未接入。
-
-## 项目目标
-
-制作一座保持甲板水平的悬浮基地：能够平移、升降和水平转向；角色能在航行中活动、使用设施；暂停时允许建造；建筑、施工蓝图和附属对象跟随平台。
-
-这是逐步验证的目标，不代表这些能力已经全部实现。第一版暂不加入风浪、俯仰、侧倾、燃料和战斗损伤。
-
-## 已检查的本机环境
-
-- 游戏目录：`E:\steam\steamapps\common\Kenshi`。
-- Steam 清单中的游戏 build ID：`13871665`。
-- 现有 `kenshi_info.log` 记录：`1.0.68 - x64 (Newland) (Steam)`。该日志时间为 2025-07-20，当前运行版本还需启动确认。
-- `kenshi_x64.exe` 没有可读取的文件版本字段。
-- 已发现 `RE_Kenshi.dll`、`KenshiLib.dll` 及 `Plugins_x64.cfg` 中的 RE_Kenshi 加载项；安装器已生成 `RE_Kenshi\Kenshi_x64.exe`。
-- `mods\BuildingMover` 中已发现 DLL、MOD 和配置文件。
-- 本次检查时 `data\mods.cfg` 未列出 BuildingMover，需要在启动器启用并保存设置。
-- 安装由用户完成；助手只检查了文件，没有修改游戏安装目录。
-- 用户见过可运行的船只视频，包含航行中角色活动及船桨等设施交互；没有公开链接或源代码。它作为设计参考，不作为可直接使用的依赖。
-
-## 如何分工
-
-- 我负责：核对资料、编写插件、准备文件、解释错误、列出每轮具体操作和通过标准。
-- 你负责：决定玩法、完成需要游戏内观察的操作，并反馈实际表现。
-- 前期只学习当前实验用得到的操作；暂时不用学习 Blender，也不用先系统学习 C++。
-
-## 第一轮：运行现成插件
-
-目的：确认插件框架在本机可用，并复现 BuildingMover 的基础行为。
-
-1. 保留正常游玩的存档，另建 `FloatingBase_Test_01` 测试存档。
-2. 确认本机游戏版本；按对应版本使用 ReKenshi 官方安装器。
-3. 启动游戏，以主菜单出现 ReKenshi 版本标记为通过标准。
-4. 安装 BuildingMover 发布版，在启动器启用。
-5. 在测试存档里选择一栋带家具和储物设施的普通建筑，用 Shift+F12 移动并旋转它。
-6. 检查家具位置、储物箱能否打开及物品数量；保存到测试存档，重载后再检查。
-
-BuildingMover 作者只明确测试了 Steam 1.0.65。本机日志为 1.0.68，因此这一步是兼容性实验，不保证直接成功。发生问题时先记录日志，再判断是版本、安装还是插件本身的问题。
-
-这里只测试现成建筑及其已有附属对象，不把两个独立建筑摆在一起就视为已建立挂载关系。编辑器操作只用于测试存档，暂不使用 Save Mod 或写入世界编辑结果。
-
-## 后续实验与通过标准
-
-| 顺序 | 实验 | 通过标准 |
-| --- | --- | --- |
-| 2 | 最小自制插件 | 游戏能加载我们的插件，并留下明确的加载记录 |
-| 3 | 静止悬空表面 | 用现有模型测试角色站立、行走及前往设施；记录碰撞和寻路表现 |
-| 4 | 平台与一个附属物移动 | 平移、升降及水平转向后，显示位置和交互位置一致 |
-| 5 | 一名乘员自由活动 | 平台移动和转向时，角色既能随行，也能主动走向甲板上的目标 |
-| 6 | 一件设施交互 | 在平台移动时使用设施，验证交互目标不会留在旧坐标 |
-| 7 | 暂停建造 | 甲板可放置蓝图，恢复运行后蓝图和建筑跟随；检查边界与重叠 |
-| 8 | 持久化与扩展 | 存读档后关系可恢复，再逐步测试跨区域、多建筑及生产 |
-
-每轮先用少量对象，记录结果后再扩大范围。模型先复用游戏已有资源；确有需要时再制作自定义甲板。
-
-## 已核对的资料
-
-- [ReKenshi](https://github.com/BFrizzleFoShizzle/RE_Kenshi)：官方说明允许插件开发使用预编译依赖，不必自行编译整个框架。
-- [ReKenshi v0.3.5 发布说明](https://github.com/BFrizzleFoShizzle/RE_Kenshi/releases/tag/v0.3.5)：列出 Steam / GOG 的 1.0.65、1.0.68 支持；1.0.68 使用安装器完成兼容设置。
-- [当前 KenshiLib 仓库](https://github.com/BFrizzleFoShizzle/KenshiLib)：旧的 KenshiReclaimer 仓库说明已迁移到这里。
-- [插件示例](https://github.com/BFrizzleFoShizzle/KenshiLib_Examples)：包含输出加载信息的 Hello World 示例。
-- [BuildingMover](https://github.com/LocDog47Fr/kenshi-building-mover)：作者说明支持编辑器内建筑附属设施移动；室内地面物品在拖动结束后才更新，部分偏移针对 1.0.65。
-
-自制插件需要兼容游戏的 Visual C++ 2010 x64 工具链。不要先自行安装一堆开发软件；进入第二轮时再按核对后的清单配置。复用开源代码时保留相应 GPLv3 许可与署名。
-
-## 当前记录
-
-- 用户已确认 ReKenshi 成功加载，BuildingMover 已启动并可执行建筑移动。
-- 用户已进一步确认：拖动建筑时，室内家具在视觉上仍停留在原处；退出编辑模式时，家具瞬间对齐到新的建筑位置。保存并重载后，相对位置、方向及物品功能正常。
-- 检查当前公开源码：`OnGizmoUpdate` 会调用 `MoveFurniture`，尝试在拖动期间更新家具场景节点、位置与旋转；`FinishDrag` 则重新创建地面物品的物理对象。家具实测延迟不能直接套用地面物品的延迟说明，具体原因尚未定位，也未核对安装 DLL 与当前源码是否完全对应。
-- 运行中持续同步，以及不重载时的角色寻路、设施交互，仍未被本轮实验充分验证。后续自制插件实验需要分别检查。
-- Visual Studio Community 2022（17.14）已安装。已从微软官方 SDK 7.1 提取项目本地的 v100 x64 编译器、头文件与库，并准备 KenshiLib / Boost 开发依赖。
-- 已实现最小插件 `FloatingBaseProbe`，成功通过直接编译和 Visual Studio 工程生成；已核对 DLL 架构、入口及所用 KenshiLib 导入名称。入口只记录加载信息，并生成带时间的 load-check.txt。
-- 最小插件的游戏内加载已验证：2026-11-05 00:57:23（北京时间）生成 load-check.txt，用户反馈没有错误。
-- 已编写第二个插件 `FloatingBaseMovementLab`：正常游戏界面中的单步平移与撤销实验。它只处理一个目标的场景节点、位置与变更通知，尚未验证碰撞、寻路或附属对象跟随。
-- 平移插件已通过编译、Visual Studio 工程生成、架构与入口检查，所用的 KenshiLib / Ogre / MyGUI 导入名称与本机 DLL 导出匹配。已部署到游戏的 `mods\FloatingBaseMovementLab`，DLL 校验一致。游戏内界面和实际移动尚待用户验证。目前仍没有悬浮基地原型。
-- 平移插件第一次游戏测试出现 GetRealAddress 断言，窗口未显示；已修正缺少全程序优化的编译配置，并加入地址归属检查。0.0.2 游戏内已能正常启动并显示按钮。
-- 0.0.2 日志确认两次接受目标 17:66284180 的平移，X 从 -31285.4512 更新为 -31282.6563，其间一次撤销完成。多次点击因已有待撤销操作、目标属于室内/挂载/带内装或没有选中建筑而被拒绝。用户尚未观察到明确的视觉位移，不能将坐标更新视为画面同步已通过。
-- 已完成 0.0.3 控制面板：候选与锁定目标名称、显式锁定、六方向连续移动、0.1～100 步长输入及加减按钮、撤销上一步、重置到锁定起点。前后左右按锁定时朝向计算，上下沿竖直方向。
-- 0.0.3 已通过编译、控制逻辑测试、架构/入口/中文文本检查，新增导入与本机 DLL 匹配；游戏内布局和视觉效果尚待验证。
-- 0.0.3 用户实测：小棚屋只有门即时移动，圆形沼泽平台仅在存读档后显示位置变化。日志确认位置数据改变；实时显示更新尚未通过。
-- 0.0.4 已补上 Ogre 静态场景子树刷新通知；用户确认显示位移立即生效。日志确认平台为静态节点，位置与场景节点坐标改变一致。
-- 用户进一步观察到摄像机仍被拉向旧高度、人物穿过新位置的平台。物理碰撞、角色寻路、交互点及摄像机楼层数据尚未同步，不能将实时显示成功视为载人平台完成。
-- 已核对建筑物理生命周期、NavMesh 生成/移除及交互点接口；这些是候选入口，调用顺序与副作用尚未验证，未直接加入插件。
-- 下一步：按 [碰撞与寻路实验](docs/碰撞与寻路实验.md) 先验证平台停稳后的承载和行走，再研究连续移动中的同步。本次调查没有发布新插件版本，游戏内仍为 0.0.4。
-
-- 0.0.5 已加入显式“同步承载与寻路”实验：分阶段提交原生物理销毁/创建，观察回调及物理队列，再请求旧新位置区域寻路与适用的内部寻路。同步期间禁止移动及换目标，失败要求重载测试档；不在每帧重建。
-- 0.0.5 的编译与离线逻辑测试已通过；碰撞承载、实际通行及镜头表现仍待游戏内验证。“流程结束”不等于已证明可通行。操作见 [碰撞与寻路实验](docs/碰撞与寻路实验.md)。
-
-- 0.0.5 已在游戏退出时部署，安装文件与构建包校验一致，0.0.4 已备份。离线检查通过：两组逻辑测试、x64/入口/中文文本、30 个 KenshiLib/9 个 Ogre/33 个 MyGUI 导入。游戏内加载与同步仍需用户本轮实测。
-
-- 0.0.5 用户反馈同步后平台回原位；日志确认两次原生创建均把 Y 从目标 1708.41 重设为 2508.41。已定位原生创建会按地面高度加 heightAboveGround 重算 Y，而原版没有同步该字段。
-- 0.0.6 修正移动及重建前的原生离地偏移；新增创建后 XYZ 一致性检查，回弹不再作为流程完成。回归测试覆盖本次实测坐标、不平地面/水面、重置及错位失败；实际效果待游戏验证。
-
-- 0.0.6 用户已确认位置移动生效；新反馈：平移时人物留原地，梯子离地后同步人物掉落，接地时可留在平台。乘员位置未随动和悬空后的承载仍需分别验证。
-- 0.0.7 加入同步前识别所选自有平台乘员、同步后一次位移及 3 秒被动复查；同时重算仍含旧坐标的建筑范围。限制、操作及判断标准见 [乘员搬迁实验](docs/乘员搬迁实验.md)。连续航行、自动全员登船和自由行走尚未实现。
-
-- 用户要求自动同步，已并入 0.0.7：默认开启，停止移动按钮操作约 0.8 秒后合并执行一次；暂停等待恢复运行，保留立即同步/自动开关。移动、撤销和重置统一排队，不逐帧重建。
-
-- 0.0.7 用户反馈接地搬运可用，悬空后静止不能代表有效承载；日志确认随后被投向地面且支撑清空。0.0.8 改为自动识别已加载的自有乘员，并在搬运前验证导航面、搬运后一次性绑定导航 key；缺少有效导航时明确提示并停止对应搬运。悬空自由行走尚未验证，见 [乘员搬迁实验](docs/乘员搬迁实验.md)。
-
-- 用户无法完成固定悬空存读档对照，因为平台离地后人物就掉落；不再要求先做该测试。0.0.9 实现外部导航区域保留实验：以已确认的原站立导航点推算新甲板参考点，在原生地面采样之后追加，等待已有任务再请求相关完整区域重建。额外参考点仅在本次运行内存中，生成导航仍走游戏自身缓存流程。实际悬空行走尚未验证；详见 [悬空导航保留实验](docs/悬空导航保留实验.md)。
-- 0.0.9 已通过 v100 x64 编译和五组离线测试；入口、中文标题及六个运行库导入匹配。已在游戏未运行时备份 0.0.8，安装 0.0.9 并逐文件校验。游戏内 Hook 激活、悬空承载和行走仍待用户验证。
-- 0.0.9 用户实测仍无法悬空行走。日志已确认 Hook 启用、6 个额外种子成功加入；较低位置能找到导航并搬运，再升高 10 后所有目标导航查询失败。内部导航为空的警告在成功/失败两轮都有，不能独立定为根因。后续需诊断导航输入几何、生成范围和剔除规则；本次仅查日志，未发布新版。详见 [0.0.9 实测日志结论](docs/0.0.9实测日志结论.md)。
-- 0.0.10 增加导航输入/输出表面诊断：任务与碰撞收集范围、目标建筑输入三角形、剔除体数量、生成后凸面及对应高度采样。新增入口核对代码指纹并检查数组/内存/索引，只观察本次目标相关任务；不改碰撞分组或生成规则。面板明确显示缺少甲板导航时乘员未搬运。六组离线测试、架构/入口/中文文本及运行库导入检查通过；已在游戏退出时备份 0.0.9 和其测试日志、安装 0.0.10 并逐文件校验。实际诊断 Hook 和采样结果待游戏测试，悬空行走尚未解决。步骤见 [导航输入输出诊断](docs/导航输入输出诊断.md)。
-- 0.0.11 更正已确认的实现错误：原生 SSE 转换保持 XYZ、Y 为高度，0.0.9/0.0.10 却交换了 Y/Z，导致种子错位及诊断全零。已同时修正参考点与几何/输出导航的垂直采样，补充原生坐标和人物运动记录；旧采样不能作为甲板缺失证据。原生 SSE 回归在旧实现复现失败、修正后通过，六组测试和运行库检查通过。已备份 0.0.10 与其日志，安装 0.0.11 并校验。悬空承载与“四散”根因仍待游戏实测，当前为同步完成后一次搬运。见 [坐标修正](docs/0.0.11坐标修正.md)。
-- 0.0.11 用户实测已确认：离地平台同步完成后人物可正常行走；升降时先落地、几秒后搬回；存读档仍会落地。四轮日志共 72 条搬运后观察均有支撑且 dropped=0。停稳悬空通行已有实际证据，连续飞行尚未实现。
-- 0.0.12 增加随存档保存的甲板参考点和乘员记录，通过原生存档文件系统登记复制；载入后核对平台身份/姿态，重建完整区域导航并一次性恢复原乘员。尊重“重置小队位置”，不按地面包围盒误抓人。七组离线测试通过；存档复制和载入后行走仍待游戏验证。升降/读档等待期间短暂落地尚未消除。见 [存档恢复实验](docs/0.0.12存档恢复.md)。
-- 0.0.13 新增默认关闭的“随行实验”：首次位移前记录真实乘员与有效原导航点，每次平台移动/撤销/重置立即携带并发布人物显示位置；重建期间暂时推迟这些乘员的原生移动更新，GUI 最高 30 Hz 维护，已一致时不反复瞬移。目的导航验证绑定后解除固定。完整碰撞/寻路重建频率保持原样，移动中暂不能行走。八组离线测试通过，实际随行、抖动、恢复行走和性能仍待游戏实测。0.0.12 存档恢复保留但亦未获游戏验证。见 [即时随行实验](docs/0.0.13乘员即时随行.md)。
-- 0.0.13 本轮用户确认即时随行视觉效果可用，随行期间及结束后短时不能走动；读档先落地再回平台，原有行走命令尚未测试。日志五轮随行均正常解除，90 条搬运后采样均有支撑/有效导航且未观察到掉落；autosave1 的附加记录实际存在并成功恢复六人。完整退出重启、跨槽隔离与移动命令保持尚待验证。本轮未修改 DLL。见 [实测结论](docs/0.0.13实测结论.md)。
-- 0.0.13 新一轮用户确认随行会停止原移动，结束后新指令约有 1–3 秒延迟。0.0.14 针对原生瞬移调用 halt 重置目标/清路径，去掉已到位乘员的结束时重复瞬移；只为仍有效的单一普通甲板移动保留相对目标，更新高层命令并请求新路径。结束后五秒内的新甲板行走尝试直接派发，增加输入、命令、路径和首次运动时序日志。九组离线测试通过；实际命令恢复、物理面校验及延迟改善仍待游戏验证。见 [甲板移动命令](docs/0.0.14甲板移动命令.md)。
-- 0.0.14 实测仍会中断原命令并有新命令等待；另确认六人实际站在甲板、仅四人进入随行的漏带案例，其中一人随后在地面。旧搬运后 dropped=0 未覆盖遗漏人员。0.0.15 增加姓名、支撑/导航/随行状态与检查点窗口；保留独立完整检查名单，随行开启时如已识别乘员未全部通过则在平台变换前拒绝移动。下一轮只测试静止甲板和平移/升降。命令恢复、无落地读档和导航覆盖仍未解决。见 [乘员检查与防漏带测试](docs/0.0.15乘员检查与防漏带测试.md)。
-- 0.0.15 最新对照确认五名甲板人物读档先到地面、梯子上的老兵保留原高度，且老兵初期也没有有效查询导航，具体原生差异尚未确定。0.0.16 加入确认平台后尽早恢复并固定存档乘员、只读甲板采样图，以及最多 50 单位的自动短程运输试航。十组离线测试与导入检查通过；读档首帧、真实采样和自动运输仍待游戏验证。见 [梯子读档对照](docs/0.0.15梯子读档对照结论.md) 与 [0.0.16 测试说明](docs/0.0.16读档保护与短程试航.md)。
-- 0.0.16 用户确认读档画面直接回到甲板，但两次实际表面采样均为 17 点命中、9 点导航有效，缺失八点位于另一地图分区。秀音在最近导航点被投影到分区边缘后解除随行、随后落地。0.0.17 从真实碰撞表面独立采集覆盖点，在读档与运输重建时覆盖参考点所在分区，并单独报告覆盖缺失。十一组离线测试及导入检查通过，实际两侧导航与跨区行走待验证。见 [跨分区覆盖](docs/0.0.17跨分区甲板覆盖.md)。[移动中行走](docs/移动中行走的实验边界.md) 明确列为下一项独立核心实验，当前固定运输尚未实现该目标。
-
-
-## 0.0.18：推进独立甲板导航
-
-0.0.17 用户确认甲板采样和静止跑动恢复正常；最新日志为两分区生成、17/17 物理样点导航有效。本轮进入移动中行走的导航前提验证。
-
-0.0.18 新增“甲板采样”窗口中的“独立甲板预检”。在原导航工作线程单独生成建筑导航，检查样点覆盖和连通区域，将局部网格输出为 independent-deck-check.obj。临时网格不注册到世界，完成后在工作线程释放；不固定人物或重发命令。十二组离线测试通过，运行导入与中文 UI 另行核对。游戏内预检执行仍待验证，航行中自由行走尚未实现。
-
-测试步骤和实现边界：[0.0.18 独立甲板导航预检](docs/0.0.18独立甲板导航预检.md)。
-
-0.0.18 已部署到游戏插件目录；工作区、打包目录与安装 DLL 的 SHA256 一致。旧版及日志备份见 build/MovementLab/release/previous-version-backup.txt。
-
-
-## 0.0.19：修正独立预检一直未运行
-
-0.0.18 会话的 17 次预检均在开始前被拒绝。原因是原生导航队列结束后立即释放碰撞工作区，旧预检却在队列结束后要求该工作区存在。0.0.19 采用游戏原生数组分配及释放函数，在空闲预检中临时提供工作区，兼容原生扩容，完成后清理；失败时显示具体阶段。十三组离线测试通过，游戏内独立生成与清理仍待验证。
-
-连续前航仍是固定运输；本轮日志中停航后约 5～8 秒才重建完成并解除固定。按钮改为“固定随行前航 50”，不把它当作航行中自由行走。
-
-[0.0.19 原因、修复和测试说明](docs/0.0.19预检工作区生命周期修复.md)。
-
-0.0.19 已部署到游戏插件目录；编译输出、打包目录、安装 DLL 校验一致，0.0.18 源码与游戏日志已备份。
-
-
-## 0.0.20：室外甲板独立生成
-
-0.0.19 游戏日志确认预检已执行、临时工作区正常清理、平台输入为 64 顶点 / 108 三角面，但默认室内流程生成零面。当前圆形沼泽平台能被采集且可以静止行走，没有证据要求换成泻湖平台。
-
-0.0.20 改用原生室外建筑提取，按完整 handle 仅保留当前平台碰撞形状；临时生成时补入真实甲板参考点、隐藏室内裁切体，结束或异常后恢复设置。十四组离线测试通过，游戏内生成结果仍待验证，航行中自由行走尚未实现。
-
-[0.0.20 说明和单次测试步骤](docs/0.0.20室外甲板独立生成.md)。
-
-0.0.20 已部署到游戏插件目录；编译输出、打包及安装 DLL 校验一致。0.0.19 源码、原插件和测试日志已备份。
-
-游戏内随后确认 0.0.20 已生成 56 个顶点、14 个面和 77 条边，前 8 个已记录样点均有对应表面，但严格连接解析拒绝副本；当时未保存具体规则和原生连接数据。
-
-## 0.0.21：连接校验诊断
-
-解析前保存有上限的原生数组，记录拒绝的具体规则、面和边。表面有效但连接未确认时，界面显示“面”和覆盖点数，连通性保持未确认；不放宽原有校验，不以表面覆盖代替预检通过。14 组离线测试和 DLL 兼容检查通过，游戏内诊断仍待验证。
-
-[0.0.21 说明和单次测试步骤](docs/0.0.21连接校验诊断.md)。本版仍未实现航行中自由行走。
-
-0.0.21 随后确认 17/17 表面覆盖；完整快照表明原生相邻面允许使用不同顶点编号及细小高度接缝，旧解析器因额外要求反向顶点编号相同而误拒绝。
-
-## 0.0.22：原生接缝连接
-
-按原生双向对边/对面引用确定邻接，保留范围、闭环和互反校验，记录不同端点连接及几何差值。真实游戏快照回归得到 17/17 覆盖、1 个连通区域；移除坡道原生连接后正确变为 2 个区域。14 组测试和 DLL 检查通过，游戏内预检待确认，航行中自由行走仍未实现。
-
-[0.0.22 说明和单次确认步骤](docs/0.0.22原生接缝连接.md)。
-
-0.0.22 随后通过游戏验证：17/17 样点、1 个连通区域、14 个面，用户确认全部显示“通”；原生临时工作区释放正常。下一步验证独立实例上的实际原生路径请求及实例位移后查询一致性，再接入人物；当前结果仍不是航行中自由行走。
-
-## 0.0.23：原生路径与实例移位实验
-
-增加“路径与移位实验”，一次执行隔离 Havok 世界内的实际路径查询、同一 instance 移位、新旧位置命中对照及移回查询。临时 world 不启动生成线程、不接入地图导航；保留阶段结果和原生路径点。15 组离线测试及原生接口检查通过，已安装，游戏内由用户自行验证。
-
-真人接入、实际平台碰撞移动及航行中自由行走仍未实现。[0.0.23 范围及测试步骤](docs/0.0.23原生路径与实例移位.md)。
-
-0.0.23 随后确认隔离空间查询命中 17/17 样点，三条原生路径均返回成功状态，但插件清零了路径点输出选项，导致零路径点；实例移位和移回没有执行。
-
-## 0.0.24：原生路径点输出
-
-保留原生路径点选项并开启实际点输出，继续严格验证路径端点；区分失败和未执行的阶段，并记录输出选项、边通道条目数及拒绝原因。15 组离线测试、完整原生路径例程和路径点分支核对通过，游戏内结果待验证。
-
-[0.0.24 说明及单次测试步骤](docs/0.0.24原生路径点输出.md)。真人接入仍未实现。
-
-0.0.24 两轮游戏实测通过：17/17 覆盖、1 个连通区域；静止原生路径、同一实例移位后查询、移回复查全部通过，每阶段命中 17/17，移位后旧位置命中为 0。坡道双向路径含 6 个路径点/4 条通道边。后续重点转为真实人物、异步路径缓存和实际碰撞同步，尚未实现连续航行中自由行走。
-
-
-## 0.0.25：单人物接入独立甲板导航
-
-新增“单人物接入（静止甲板）”。成功通过私有原生世界预检后，为显式选择的一名静止己方人物保留独立导航，接管其原生路径请求，并在人物更新/路径预判范围内重定向脚下面、边界缓存等查询；原生行走更新持续执行。窗口显示人物姓名、路径结果、更新次数与实际累计位移。此版本只开放静止平台上的走、跑及改道，实际游戏表现待用户验证。
-
-接入期间禁止平台移动；保存、读档、退出接入或生命周期变化会释放私有世界并清理临时面编号。没有持续瞬移或固定随行来代替原生行走。16 组离线测试及原生指纹/导入项验证通过后部署；航行中自由行走、移动碰撞和活跃路径缓存随平台变换仍未实现。
-
-[0.0.25 测试步骤和实现范围](docs/0.0.25单人物独立导航接入.md)。
-
-
-## 0.0.26：修复单人物接入前的网格提前销毁
-
-0.0.25 游戏中点击单人物接入后崩溃。转储与日志确认：预检清理强制析构了仍被独立实例/查询器引用的网格；人物尚未绑定就在下一帧脚下面查询中访问空数组。改为释放生成任务的一个原生引用，最后一个使用者退出后再删除；增加接入前网格/数组/引用检查和生命周期回归。17 组离线测试及接口检查通过，游戏内由用户短测确认。
-
-[0.0.26 原因、修复及短测步骤](docs/0.0.26人物接入网格生命周期修复.md)。平台仍保持静止，航行中自由行走尚未开放。
-
-
-## 0.0.27：修复原生空间查询的坐标对齐
-
-0.0.26 的新转储在工作线程预检中定位到 MOVAPS 输出地址仅对齐到 8 字节，尚未执行到上一轮引用释放修复。查询输出和代理输入改为显式 16 字节对齐，增加边界检查及实际 SSE 读写测试；保留生命周期修复。18 组离线测试通过后部署，游戏内接入仍待确认。
-
-[0.0.27 原因及短测步骤](docs/0.0.27原生坐标对齐修复.md)。
-
-
-0.0.27 随后通过一次静止单人物游戏验证：97/97 路径成功、0 拒绝，4877 次原生移动更新、累计移动 1881.16 游戏单位，20 次采样均有支撑并命中独立导航，手动结束正常。全部真人路径仍在同一 face13，跨坡道接缝及航行中自由行走尚未验证。[本轮证据和跨面补测](docs/0.0.27静止单人物实测.md)。
-
-用户进一步确认：接入期间走动、跑动和途中改道均正常，改道及时。下一项仍为静止平台上的真人跨面/坡道往返，无需更新插件。
+## Requirements & Installation / 前置依赖与安装
+
+1. **Game Version / 游戏本体**: Steam *Kenshi* **1.0.65 (64-bit / 64位)**
+2. **Hard Dependency / 硬性前置**: [**RE_Kenshi 0.3.5**](https://www.nexusmods.com/kenshi/mods/847) (includes `KenshiLib 0.5.0`)
+   - Please install `RE_Kenshi` first. Standalone/Workshop mod packages cannot bundle the core `RE_Kenshi` loader.
+   - 请先自行安装 `RE_Kenshi 0.3.5`，再启用本 Mod。
+3. **Install / 安装方法**:
+   - Download `FloatingBaseMovementLab-0.0.46.189.zip` from Releases and extract the `FloatingBaseMovementLab/` folder into `<Kenshi>\mods\`.
+   - Enable `FloatingBaseMovementLab.mod` in the Kenshi launcher. Keep `RE_Kenshi.json` and `FloatingBaseMovementLab.dll` in the same folder.
+   - **Do NOT rename** the `FloatingBaseMovementLab` folder or `FloatingBaseMovementLab.mod` (internal building StringIDs bind to the exact filename).
+4. **Windows Smart App Control / 杀毒软件提示**:
+   - Because this mod loads a compiled native C++ `.dll` plugin via `RE_Kenshi`, Windows Smart App Control or antivirus software may show a false positive. Whitelist or check `RE_Kenshi_log.txt` if the HUD does not appear in-game.
+
+---
+
+## Core Features / 核心特性
+
+- **Sky Fortress Mobile Airship Base (`巨型浮空基地`)**
+  - `80m × 96m` flat main deck + lower stern engineering gallery + twin walkways & stairs (under build category **浮空载具**).
+  - Build houses, workbenches, beds, storage, farms, and turrets freely on deck. Automatically spawns raised 2m above the highest terrain under its footprint.
+- **42 Hull Mounts (`42 处舰载专用挂点`)**
+  - **22 edge-flush turret mounts** (18 main deck + 4 lower stern) with downward firing arcs.
+  - **20 downward hull searchlight mounts** (16 sloped belly + 4 lower stern) whose dynamic light beams move and rotate with the ship at night.
+- **Independent Synchronized Deck Navmesh (`独立甲板寻路与随船生活`)**
+  - Crew walk, climb/descend stairs, work, sleep, and fight smoothly while flying, turning, climbing, or moored — **no dedicated pilot needed** (the entire squad may stay onboard or disembark at any time).
+- **Dedicated Ship Facilities (`全套舰载专属设施`)**
+  - **Gangway Winch (`舷梯绞盘台`)**: Deploy/retract a `54°` boarding ramp bridging the deck and ground navmeshes when moored so crew and NPCs can board/disembark freely.
+  - **Turbine Power Core (`舰载轮机动力舱`)**: `500` fuel capacity, `5000` continuous power, animated flywheel, pistons, and steam effect.
+  - **Main Battery Bay (`舰载主电容阵列`)**: `12000` power storage, `4000` output, zero-crew maintenance.
+  - **Water Pump & Tank (`舰载储水抽水站`)**: `1000` water capacity; collects rain automatically in flight and drops hoses to refill when moored over land or water.
+- **Bridge HUD, 3D Waypoint Flight & Diagnostics (`驾驶台、3D 航点与异常诊断`)**
+  - Fixed-column bridge bar displaying Kenshi-native `mph` speed, heading (`000°`), fixed-slot climb/descend/level arrow (`↑/↓/—`), and ground clearance (`m`).
+  - **3-tier `mph` speed dropdown** (`4.5 / 8.9 / 16.8 mph`) + **3-tier altitude dropdown** (`30m / 55m / 90m` + `±5m` trim) + automatic terrain following.
+  - Right-click the 3D world or world map (`◆` ship, `◇` destination) with a terrain-anchored 3D waypoint beacon.
+  - Secondary drawer with 4-way fine-control D-pad (`W/S/A/D/Shift/Ctrl` manual helm, car-like reverse steering), **8-leg automatic landing**, **moored wind-rotor power generation** (up to `2000` power), multi-ship switching, and a dedicated **Ship Status & Abnormal Diagnostics** window.
+  - Hardened cross-zone save/load recovery for deck buildings, interiors, unfinished blueprints, turrets, and searchlights.
+
+---
+
+## Quick Controls / 快捷操作
+
+Hotkeys can be customized in `settings.ini` under `[Hotkeys]`:
+
+- **`G`** (`ToggleDrive`): Attach to your ship and toggle between **Ship Command Mode** and **Squad Command Mode**.
+- **`Ctrl+G`** (`FocusShip`): Center camera on your airship.
+- **Manual Helm**: `W` / `S` forward & reverse, `A` / `D` turn, `Shift` / `Ctrl` climb & descend (or use the drawer's 4-way buttons).
+- **Save / Load Rule**: **NEVER check "Reset Squad Positions"** when loading a save with a docked or airborne ship. Wait a few seconds after load for deck navigation recovery to complete before taking off.
+
+---
+
+## Building from Source / 从源码构建
+
+Building the native DLL requires the **Visual Studio 2010 (`v100`) x64** toolset + **Windows SDK 7.1**, `KenshiLib` (`0.5.0` ABI for Steam Kenshi 1.0.65), Ogre/MyGUI headers & libs, Boost `1.60.0`, and `PhysX 2.8.4` SDK headers (placed under git-ignored `toolchain/` and `deps/`).
+
+```powershell
+# Compile FloatingBaseMovementLab.dll and run all C++ unit tests
+powershell -ExecutionPolicy Bypass -File .\build.ps1 -Target MovementLab -RunTests
+
+# Verify .mod records and package clean release + zip archive
+powershell -ExecutionPolicy Bypass -File .\build\stage_steam_release.ps1 -Mode Stage
+```
+
+---
+
+## Repository Structure / 目录结构
+
+- [`src/`](src/) — Native C++ plugin source, detour hooks, independent navmesh integration, HUD & flight math headers
+- [`tests/`](tests/) — Offline C++ unit/regression test suites and binary `.zone` / save fixtures
+- [`mod/FloatingBaseMovementLab/`](mod/FloatingBaseMovementLab/) — Mod definition (`.mod`), meshes/textures/collision assets, config, and bundled docs
+- [`build/`](build/) — Procedural hull/facility mesh generators, `.mod` builder (`build_vehicle_records.py`), preview renderer, and Steam/zip staging scripts
+- [`release/steam/`](release/steam/) — Steam Workshop preview image, store BBCode descriptions, upload guide, and release manifest
+- [`docs/`](docs/) — Architecture records, reverse-engineering notes, and development logs
+
+---
+
+## License / 开源协议
+
+- Plugin source code and build scripts are licensed under [**GNU GPL-3.0-or-later**](LICENSE).
+- Built against **KenshiLib** (`GPLv3`) and **kenshi-modkit** (`MIT`, see [`mod/FloatingBaseMovementLab/licenses/kenshi-modkit-MIT.txt`](mod/FloatingBaseMovementLab/licenses/kenshi-modkit-MIT.txt)).
+- Full third-party attributions and notices are listed in [`THIRD_PARTY.md`](THIRD_PARTY.md).

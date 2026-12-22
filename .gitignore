@@ -22,3 +22,6 @@
 /release/*.zip
 /release/steam/.last_dev_backup.txt
 /release/steam/_FloatingBaseMovementLab.*
+/AGENTS.md
+/HANDOFF.md
+/build-0.0.*.txt
