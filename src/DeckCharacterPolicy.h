@@ -1,0 +1,154 @@
+﻿// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+#include "MovementControls.h"
+#include <cfloat>
+#include <cstddef>
+#include <cmath>
+#include <cstring>
+#include <vector>
+namespace DeckCharacterPolicy
+{
+    inline bool CanRebaseOrders(size_t total,size_t plain)
+    { return total<=32 && plain==total; } // Empty queue is normal on arrival.
+    // An allocated BuildingInterior is not proof of an enclosed/usable interior.
+    // Require actual native interior collection evidence, not pointer presence.
+    struct InteriorGeometryEvidence
+    {
+        unsigned int calls,triangles;
+        bool valid;
+        InteriorGeometryEvidence() : calls(0),triangles(0),valid(true) {}
+        void observe(int before,int after,int result)
+        {
+            ++calls;
+            if(calls>64 || before<0 || after<before || after>1048576 || result!=0)
+            { valid=false; return; }
+            triangles+=static_cast<unsigned int>(after-before);
+        }
+        bool empty() const { return valid && calls>0 && triangles==0; }
+    };
+    inline bool CanAttach(bool eligible,bool supported,int characterState,int pathState)
+    {
+        // Attach only at rest, after all native asynchronous requests completed.
+        return eligible && supported && (characterState==0 || characterState==1) &&
+            pathState>=0 && pathState<=6 && pathState!=4 && pathState!=5;
+    }
+    inline bool SamePlatformPose(const MovementControls::Vector& a,const MovementControls::Vector& b)
+    {
+        const MovementControls::Vector d=a-b;
+        return a.finite() && b.finite() && d.dot(d)<=0.0001;
+    }
+    inline bool OnSurface(const MovementControls::Vector& a,const MovementControls::Vector& b)
+    {
+        const MovementControls::Vector d=a-b;
+        return a.finite() && b.finite() && d.dot(d)<=4.0;
+    }
+    inline int FaceKeyComponent(const std::vector<int>& faceComponents,unsigned int key)
+    {
+        if(key==~0U || faceComponents.empty()) return -1;
+        const size_t idx=static_cast<size_t>(key & 0x3FFFFFU);
+        return idx<faceComponents.size()?faceComponents[idx]:-1;
+    }
+    inline bool FaceKeysConnected(const std::vector<int>& faceComponents,unsigned int startKey,unsigned int goalKey)
+    {
+        if(startKey==~0U || goalKey==~0U) return false;
+        if(faceComponents.empty()) return true;
+        const size_t a=static_cast<size_t>(startKey & 0x3FFFFFU);
+        const size_t b=static_cast<size_t>(goalKey & 0x3FFFFFU);
+        if(a>=faceComponents.size() || b>=faceComponents.size()) return false;
+        return faceComponents[a]>=0 && faceComponents[a]==faceComponents[b];
+    }
+    // A final zero-clearance retry must not manufacture a climb above
+    // both ends of a job. An explicit destination on a roof stays legal.
+    inline bool UnsafeRaisedSnap(bool expanded,bool zeroRadius,double startY,double requestedY,double surfaceY)
+    {
+        return expanded && zeroRadius && surfaceY>requestedY+4 && surfaceY>startY+4;
+    }
+    // The search can fail for a single work slot on a particular approach.
+    // Keep only a small tolerance for world/ship float conversion.
+    struct FailedGoalCache
+    {
+        enum { CAPACITY=8 };
+        struct Entry
+        {
+            MovementControls::Vector local;
+            int component;
+            unsigned int face;
+            unsigned long stamp;
+            Entry():component(-1),face(~0U),stamp(0) {}
+            bool matches(const MovementControls::Vector& p,int comp,unsigned int key) const
+            {
+                const MovementControls::Vector d=p-local;
+                return comp>=0 && component==comp && face==key && d.dot(d)<=0.0025;
+            }
+        };
+        Entry entries[CAPACITY];
+        size_t nextSlot;
+        FailedGoalCache():nextSlot(0) {}
+        void clear()
+        {
+            for(size_t i=0;i<CAPACITY;++i) entries[i].component=-1;
+            nextSlot=0;
+        }
+        bool isRecentFailure(const MovementControls::Vector& p,int comp,unsigned long nowMs,unsigned long ttlMs,
+                             unsigned int key=~0U) const
+        {
+            for(size_t i=0;i<CAPACITY;++i)
+                if(entries[i].matches(p,comp,key) && static_cast<unsigned long>(nowMs-entries[i].stamp)<ttlMs)
+                    return true;
+            return false;
+        }
+        void recordFailure(const MovementControls::Vector& p,int comp,unsigned long nowMs,unsigned int key=~0U)
+        {
+            if(!p.finite() || comp<0) return;
+            for(size_t i=0;i<CAPACITY;++i)
+                if(entries[i].matches(p,comp,key)) { entries[i].stamp=nowMs;return; }
+            Entry& e=entries[nextSlot++%CAPACITY];
+            e.local=p;e.component=comp;e.face=key;e.stamp=nowMs;
+        }
+    };
+
+    inline bool DeferInitialJoinForManualState(int characterState,int manualState)
+    { return characterState==manualState; }
+
+    inline bool ShouldSkipHandoffForReason(const char* reason)
+    {
+        return !reason || std::strstr(reason,"before load") || std::strstr(reason,"world reset") ||
+            std::strstr(reason,"initial group") || std::strstr(reason,"group activation failed");
+    }
+
+    inline bool NeedsSetPositionFloorGuard(double reqY,double actualY,bool validFace,bool inPrimaryComponent)
+    {
+        return !_finite(reqY) || !_finite(actualY) || !validFace || !inPrimaryComponent ||
+            std::fabs(actualY-reqY)>12.0;
+    }
+
+    inline bool AcceptDeckClosestCandidate(double reqX,double reqY,double reqZ,
+        double candX,double candY,double candZ,
+        bool inPrimaryComponent,double maxVertDiff,double maxHorizSq)
+    {
+        if(!_finite(reqX) || !_finite(reqY) || !_finite(reqZ) ||
+           !_finite(candX) || !_finite(candY) || !_finite(candZ) ||
+           !_finite(maxVertDiff) || !_finite(maxHorizSq) || !inPrimaryComponent)
+            return false;
+        if(std::fabs(candY-reqY)>maxVertDiff)
+            return false;
+        const double dx=candX-reqX;
+        const double dz=candZ-reqZ;
+        return dx*dx+dz*dz<=maxHorizSq;
+    }
+
+    inline double PrimaryRecoveryScore(double reqX,double reqY,double reqZ,
+        double candX,double candY,double candZ)
+    {
+        const double dx=candX-reqX;
+        const double dy=candY-reqY;
+        const double dz=candZ-reqZ;
+        return dx*dx+dz*dz+4.0*dy*dy;
+    }
+
+    inline bool ShouldRecoverStrandedIsland(bool movingShip,int inSomething,
+        bool currentFacePrimary,bool nearestFacePrimary)
+    {
+        return !movingShip && inSomething==0 && !currentFacePrimary && !nearestFacePrimary;
+    }
+}

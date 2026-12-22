@@ -1,0 +1,215 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "DeckPlacementSnap.h"
+#include "VehicleCollision.h"
+#include <cstdio>
+#include <limits>
+#include <stdexcept>
+
+using namespace DeckPlacementSnap;
+
+static void Check(bool value, const char* message)
+{
+    if (!value)
+        throw std::runtime_error(message);
+}
+
+int main()
+{
+    try
+    {
+        // 1. WorldToLocalXZ / LocalToWorldXZ round-trip and agreement with VehicleCollision::InPartMargin.
+        const double yaws[4] = { 0.0, 0.7853981633974483, -1.2, 3.1415926535897932 };
+        const double cx = -2842.5;
+        const double cz = 23808.25;
+        for (int yi = 0; yi < 4; ++yi)
+        {
+            const double yaw = yaws[yi];
+            VehicleCollision::Box box;
+            box.center = VehicleCollision::Vector(cx, 612.0, cz);
+            box.half = VehicleCollision::Vector(500.0, 24.0, 600.0);
+            box.yaw = yaw;
+
+            const double testLocalX[4] = { 0.0, 499.0, -501.0, 569.0 };
+            const double testLocalZ[4] = { 0.0, -599.0, 605.0, -650.0 };
+            for (int pi = 0; pi < 4; ++pi)
+            {
+                const PointXZ world = LocalToWorldXZ(cx, cz, yaw, testLocalX[pi], testLocalZ[pi]);
+                const PointXZ back = WorldToLocalXZ(cx, cz, yaw, world.x, world.z);
+                Check(std::fabs(back.x - testLocalX[pi]) < 1e-8 && std::fabs(back.z - testLocalZ[pi]) < 1e-8,
+                    "WorldToLocalXZ/LocalToWorldXZ round-trip mismatch");
+
+                const bool insideLocal = (std::fabs(testLocalX[pi]) <= 500.0 + 70.0) &&
+                    (std::fabs(testLocalZ[pi]) <= 600.0 + 70.0);
+                const bool insidePart = VehicleCollision::InPartMargin(
+                    VehicleCollision::Vector(world.x, 628.0, world.z), box, 70.0);
+                Check(insideLocal == insidePart, "WorldToLocalXZ disagrees with VehicleCollision::InPartMargin");
+            }
+        }
+
+        // 2. ClampToDeckEdgeXZ on unrotated and rotated SkyFortress (500 x 600, stickyExtra = 140).
+        {
+            double outX = 0.0, outZ = 0.0;
+            // Inside deck: unchanged.
+            Check(ClampToDeckEdgeXZ(cx, cz, 0.0, 500.0, 600.0, 0.0, 140.0, cx + 120.0, cz - 250.0, outX, outZ),
+                "inside deck rejected");
+            Check(std::fabs(outX - (cx + 120.0)) < 1e-9 && std::fabs(outZ - (cz - 250.0)) < 1e-9,
+                "inside deck position altered");
+
+            // Just outside side rim: clamped onto +500 edge while preserving Z.
+            Check(ClampToDeckEdgeXZ(cx, cz, 0.0, 500.0, 600.0, 0.0, 140.0, cx + 540.0, cz + 100.0, outX, outZ),
+                "near side rim rejected");
+            Check(std::fabs(outX - (cx + 500.0)) < 1e-9 && std::fabs(outZ - (cz + 100.0)) < 1e-9,
+                "near side rim not clamped onto deck edge");
+
+            // Corner outside rim within sticky band: clamped to (-500, +600).
+            Check(ClampToDeckEdgeXZ(cx, cz, 0.0, 500.0, 600.0, 0.0, 140.0, cx - 610.0, cz + 700.0, outX, outZ),
+                "near corner within sticky band rejected");
+            Check(std::fabs(outX - (cx - 500.0)) < 1e-9 && std::fabs(outZ - (cz + 600.0)) < 1e-9,
+                "near corner not clamped cleanly");
+
+            // Beyond sticky band: release to ground.
+            Check(!ClampToDeckEdgeXZ(cx, cz, 0.0, 500.0, 600.0, 0.0, 140.0, cx + 650.0, cz, outX, outZ),
+                "point beyond sticky band did not release");
+
+            // Rotated deck sticky clamp & round-trip.
+            const double yaw = 0.65;
+            const PointXZ edgeProbe = LocalToWorldXZ(cx, cz, yaw, 550.0, -320.0);
+            Check(ClampToDeckEdgeXZ(cx, cz, yaw, 500.0, 600.0, 0.0, 140.0, edgeProbe.x, edgeProbe.z, outX, outZ),
+                "rotated near rim rejected");
+            const PointXZ clampedLocal = WorldToLocalXZ(cx, cz, yaw, outX, outZ);
+            Check(std::fabs(clampedLocal.x - 500.0) < 1e-8 && std::fabs(clampedLocal.z - (-320.0)) < 1e-8,
+                "rotated near rim local clamp incorrect");
+
+            // Non-finite input must fail cleanly.
+            const double inf = std::numeric_limits<double>::infinity();
+            Check(!ClampToDeckEdgeXZ(cx, cz, yaw, 500.0, 600.0, 0.0, 140.0, inf, cz, outX, outZ),
+                "non-finite input accepted");
+
+            // SkyFortress extended gasbag build envelope (800 x 720, stickyExtra = 100) at live save pose.
+            const double liveShipX = -4685.14;
+            const double liveShipZ = 28350.5;
+            const double liveYaw = -1.19416;
+            VehicleCollision::Box gasbagBuildBox;
+            gasbagBuildBox.center = VehicleCollision::Vector(liveShipX, 428.778, liveShipZ);
+            gasbagBuildBox.half = VehicleCollision::Vector(800.0, 24.0, 720.0);
+            gasbagBuildBox.yaw = liveYaw;
+            // Live id=12-zone30.38-INGAME at local (-627.4, +181.7) on port gasbag.
+            const PointXZ gasbagBuilding = LocalToWorldXZ(liveShipX, liveShipZ, liveYaw, -627.4, 181.7);
+            Check(VehicleCollision::InPartMargin(VehicleCollision::Vector(gasbagBuilding.x, 444.778, gasbagBuilding.z), gasbagBuildBox, 0.0),
+                "port gasbag building must be inside 800x720 build envelope");
+            Check(ClampToDeckEdgeXZ(liveShipX, liveShipZ, liveYaw, 800.0, 720.0, 0.0, 100.0, gasbagBuilding.x, gasbagBuilding.z, outX, outZ) &&
+                std::fabs(outX - gasbagBuilding.x) < 1e-8 && std::fabs(outZ - gasbagBuilding.z) < 1e-8,
+                "gasbag building position unexpectedly clamped");
+            // Outer gasbag rim sticky clamp (lx = -840) clamps to -800; past -910 releases.
+            const PointXZ gasbagRimProbe = LocalToWorldXZ(liveShipX, liveShipZ, liveYaw, -840.0, 200.0);
+            Check(ClampToDeckEdgeXZ(liveShipX, liveShipZ, liveYaw, 800.0, 720.0, 0.0, 100.0, gasbagRimProbe.x, gasbagRimProbe.z, outX, outZ),
+                "gasbag rim within sticky band rejected");
+            const PointXZ gasbagRimLocal = WorldToLocalXZ(liveShipX, liveShipZ, liveYaw, outX, outZ);
+            Check(std::fabs(gasbagRimLocal.x - (-800.0)) < 1e-8 && std::fabs(gasbagRimLocal.z - 200.0) < 1e-8,
+                "gasbag rim sticky clamp incorrect");
+            const PointXZ gasbagFarProbe = LocalToWorldXZ(liveShipX, liveShipZ, liveYaw, -910.0, 200.0);
+            Check(!ClampToDeckEdgeXZ(liveShipX, liveShipZ, liveYaw, 800.0, 720.0, 0.0, 100.0, gasbagFarProbe.x, gasbagFarProbe.z, outX, outZ),
+                "probe beyond gasbag sticky band failed to release");
+        }
+
+        // 3. SanitizeTownZoneEntry (vanilla infinite-loop threshold |center - zz| > 2).
+        {
+            // Valid entries within <= 2 in both axes must stay untouched.
+            int zx = 28, zy = 37;
+            Check(!SanitizeTownZoneEntry(30, 37, zx, zy) && zx == 28 && zy == 37,
+                "distance-2 X entry wrongly modified");
+            zx = 30; zy = 35;
+            Check(!SanitizeTownZoneEntry(30, 37, zx, zy) && zx == 30 && zy == 35,
+                "distance-2 Y entry wrongly modified");
+
+            // Exact SkyFortress_Rescue_4637 hanging case: center (31,37), entry (28,36), |dx|=3 > 2.
+            zx = 28; zy = 36;
+            Check(SanitizeTownZoneEntry(31, 37, zx, zy) && zx == 31 && zy == 37,
+                "Rescue_4637 out-of-range zone not sanitized");
+
+            // Exact SkyFortress_Rescue_4636 hanging case: center (32,37), entry (28,37), |dx|=4 > 2.
+            zx = 28; zy = 37;
+            Check(SanitizeTownZoneEntry(32, 37, zx, zy) && zx == 32 && zy == 37,
+                "Rescue_4636 out-of-range zone not sanitized");
+
+            // Negative / Y-axis out-of-range |dy|=3 > 2.
+            zx = 10; zy = 13;
+            Check(SanitizeTownZoneEntry(10, 10, zx, zy) && zx == 10 && zy == 10,
+                "Y out-of-range zone not sanitized");
+        }
+
+        // 4. PickMountNodeAlongRay (hull belly searchlight node snapping & occlusion).
+        {
+            MountNodeCandidate cands[4] = {
+                { 0.0, 0.0, 500.0 },    // front port/center-ish node
+                { 18.0, 0.0, 500.0 },   // off-axis within 24u..90u tol at t=500 (tol=27.5)
+                { 60.0, 0.0, 500.0 },   // outside tol
+                { 2.0, 0.0, 1100.0 }    // far-side hull node behind closer front node
+            };
+            // Exact hit on candidate 0 beats closer-ratio tie vs far node 3
+            Check(PickMountNodeAlongRay(0.0, 0.0, 0.0, 0.0, 0.0, 1.0, cands, 4, 5000.0) == 0,
+                "exact front mount node should beat far-side node");
+            // Ray aimed at (18, 0, 500) within tol picks candidate 1
+            Check(PickMountNodeAlongRay(20.0, 0.0, 0.0, 0.0, 0.0, 1.0, cands, 4, 5000.0) == 1,
+                "off-axis within tolerance should match candidate 1");
+            // Ray far off at x=95 misses all nodes within tolerance
+            Check(PickMountNodeAlongRay(95.0, 0.0, 0.0, 0.0, 0.0, 1.0, cands, 4, 5000.0) == -1,
+                "ray outside tolerance should return -1");
+            // Behind camera (dz=-1) returns -1
+            Check(PickMountNodeAlongRay(0.0, 0.0, 0.0, 0.0, 0.0, -1.0, cands, 4, 5000.0) == -1,
+                "node behind camera must not match");
+            // Occlusion (deck house wall closer at t=300 < node at 500) returns -1
+            Check(PickMountNodeAlongRay(0.0, 0.0, 0.0, 0.0, 0.0, 1.0, cands, 4, 300.0) == -1,
+                "occluded mount node beyond maxRayDist must not match");
+            // Front-vs-far tie-break when both are closely aligned within 8% ratio delta
+            MountNodeCandidate sym[2] = {
+                { 1.5, 0.0, 1200.0 },   // far node (tol=66, ratio=0.0227)
+                { 1.0, 0.0, 400.0 }     // near node (tol=24, ratio=0.0417, delta=0.019 < 0.08)
+            };
+            Check(PickMountNodeAlongRay(0.0, 0.0, 0.0, 0.0, 0.0, 1.0, sym, 2, 5000.0) == 1,
+                "near front-facing node should win close ratio tie over far-side node");
+        }
+
+        // 5. ResolveDeckTerrainRendererHeight (out-of-scope placed-preview usageNode revalidation).
+        {
+            double outH = 0.0;
+            // Main deck usageNode right on deck (active or inactive scope).
+            Check(ResolveDeckTerrainRendererHeight(1056.0, 1055.0, true, outH) && std::fabs(outH - 1055.0) < 1e-9,
+                "in-scope deck usageNode not snapped to deckTopY");
+            Check(ResolveDeckTerrainRendererHeight(1056.0, 1055.0, false, outH) && std::fabs(outH - 1055.0) < 1e-9,
+                "out-of-scope deck usageNode not snapped to deckTopY");
+
+            // Lowered build offset (-20u): snapped to 1055 (within native 40u usageNode check).
+            Check(ResolveDeckTerrainRendererHeight(1036.0, 1055.0, false, outH) && std::fabs(outH - 1055.0) < 1e-9,
+                "lowered deck offset usageNode not kept valid");
+
+            // Hull belly mount (~66u below main deck): stays at own posY within -80 lower bound.
+            Check(ResolveDeckTerrainRendererHeight(989.0, 1055.0, false, outH) && std::fabs(outH - 989.0) < 1e-9,
+                "hull belly mount outside renderer height band");
+
+            // Elevated roof/turret (~100u above deck): stays at own posY within +180 upper bound.
+            Check(ResolveDeckTerrainRendererHeight(1155.0, 1055.0, false, outH) && std::fabs(outH - 1155.0) < 1e-9,
+                "elevated turret/roof outside renderer height band");
+
+            // Far ground below sky ship and far sky above ship must reject to native terrain.
+            Check(!ResolveDeckTerrainRendererHeight(600.0, 1055.0, false, outH),
+                "ground height far below sky ship wrongly intercepted");
+            Check(!ResolveDeckTerrainRendererHeight(1300.0, 1055.0, false, outH),
+                "far above ship wrongly intercepted");
+
+            const double inf = std::numeric_limits<double>::infinity();
+            Check(!ResolveDeckTerrainRendererHeight(inf, 1055.0, false, outH),
+                "non-finite posY accepted");
+            Check(!ResolveDeckTerrainRendererHeight(1055.0, inf, false, outH),
+                "non-finite deckTopY accepted");
+        }
+
+        std::puts("PASS DeckPlacementSnap: world/local deck transforms, sticky edge clamping, town zone sanitization, mount node ray snap, and renderer height resolution");
+        return 0;
+    }
+    catch (const std::exception& e)
+    {
+        std::printf("FAIL DeckPlacementSnap: %s\n", e.what());
+        return 1;
+    }
+}

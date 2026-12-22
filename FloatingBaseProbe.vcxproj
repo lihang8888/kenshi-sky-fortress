@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <ProjectGuid>{296B891E-68A6-4B79-B0A4-6FD20E05EA71}</ProjectGuid>
+    <Keyword>MakeFileProj</Keyword>
+    <RootNamespace>FloatingBaseProbe</RootNamespace>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Label="Configuration">
+    <ConfigurationType>Makefile</ConfigurationType>
+    <!-- v143 hosts the IDE integration; build.ps1 invokes the local v100 compiler. -->
+    <PlatformToolset>v143</PlatformToolset>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <PropertyGroup>
+    <NMakeBuildCommandLine>powershell.exe -NoProfile -ExecutionPolicy Bypass -File &quot;$(ProjectDir)build.ps1&quot;</NMakeBuildCommandLine>
+    <NMakeReBuildCommandLine>$(NMakeBuildCommandLine)</NMakeReBuildCommandLine>
+    <NMakeOutput>$(ProjectDir)build\Probe\release\FloatingBaseProbe.dll</NMakeOutput>
+    <NMakeIncludeSearchPath>$(ProjectDir)deps\KenshiLib\Include;$(NMakeIncludeSearchPath)</NMakeIncludeSearchPath>
+    <OutDir>$(ProjectDir)build\Probe\release\</OutDir>
+    <IntDir>$(ProjectDir)build\ide\</IntDir>
+  </PropertyGroup>
+  <ItemGroup><ClCompile Include="src\FloatingBaseProbe.cpp" /></ItemGroup>
+  <ItemGroup><None Include="build.ps1" /><None Include="mod\FloatingBaseProbe\RE_Kenshi.json" /></ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+</Project>

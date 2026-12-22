@@ -1,0 +1,16 @@
+<?xml version="1.0" ?>
+<NXUSTREAM2>
+    <NxuPhysicsCollection id="FBSkyWinchPad_COL.xml" nxuVersion="103" sdkVersion="284">
+        <NxSceneDesc hasFilter="false" hasLimits="false" hasMaxBounds="false" id="collision">
+            <NxActorDesc hasBody="false" id="Actor_0" name="FBSkyWinchPad_Hull">
+                <NxTriangleMeshShapeDesc meshData="FBSkyWinchPad_Hull"/>
+            </NxActorDesc>
+        </NxSceneDesc>
+        <NxTriangleMeshDesc id="FBSkyWinchPad_Hull">
+            <NxSimpleTriangleMesh>
+                <points>20 26 -2 20 26 0.2 20 -18 0.2 20 -18 -2 -20 26 0.2 -20 -18 0.2 -20 26 -2 -20 -18 -2</points>
+                <triangles>0 1 2 2 3 0 1 4 5 5 2 1 4 6 7 7 5 4 6 0 3 3 7 6 0 4 1 0 6 4 3 2 5 3 5 7</triangles>
+            </NxSimpleTriangleMesh>
+        </NxTriangleMeshDesc>
+    </NxuPhysicsCollection>
+</NXUSTREAM2>

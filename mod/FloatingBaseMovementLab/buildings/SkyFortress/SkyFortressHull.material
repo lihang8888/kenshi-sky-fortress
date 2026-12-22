@@ -1,0 +1,241 @@
+import * from "objects.material"
+
+material SkyFortressRustHull : StaticObject
+{
+	technique
+	{
+		pass
+		{
+			vertex_program_ref Object_VP
+			{
+				param_named tiling float2 1 1
+			}
+			fragment_program_ref Object_FP
+			{
+				param_named glossMult float 0.03
+			}
+			texture_unit diffuseMap
+			{
+				texture Barge01_DIF.dds
+			}
+			texture_unit normalMap
+			{
+				texture Barge01_NML.dds
+			}
+			texture_unit metalnessMap
+			{
+				texture black.dds
+			}
+		}
+	}
+}
+
+material SkyFortressRustIron : StaticObject
+{
+	technique
+	{
+		pass
+		{
+			vertex_program_ref Object_VP
+			{
+				param_named tiling float2 1 1
+			}
+			fragment_program_ref Object_FP
+			{
+				param_named glossMult float 0.05
+			}
+			texture_unit diffuseMap
+			{
+				texture LargeRustPanels_DIF_HI.dds
+			}
+			texture_unit normalMap
+			{
+				texture LargeRustPanels_NML_HI.dds
+			}
+			texture_unit metalnessMap
+			{
+				texture black.dds
+			}
+		}
+	}
+}
+
+material FBSkyHatchFrame : StaticObject
+{
+	technique
+	{
+		pass
+		{
+			vertex_program_ref Object_VP
+			{
+				param_named tiling float2 2 2
+			}
+			fragment_program_ref Object_FP
+			{
+				param_named glossMult float 0.06
+			}
+			texture_unit diffuseMap
+			{
+				texture LargeRustPanels_DIF_HI.dds
+			}
+			texture_unit normalMap
+			{
+				texture LargeRustPanels_NML_HI.dds
+			}
+			texture_unit metalnessMap
+			{
+				texture black.dds
+			}
+		}
+	}
+}
+
+material FBSkyHatchLid : StaticObject
+{
+	technique
+	{
+		pass
+		{
+			vertex_program_ref Object_VP
+			{
+				param_named tiling float2 2 2
+			}
+			fragment_program_ref Object_FP
+			{
+				param_named glossMult float 0.04
+			}
+			texture_unit diffuseMap
+			{
+				texture redpaintrust.dds
+			}
+			texture_unit normalMap
+			{
+				texture redpaintrust_n.dds
+			}
+			texture_unit metalnessMap
+			{
+				texture black.dds
+			}
+		}
+	}
+}
+
+material FBSkyGrateIron : StaticObject
+{
+	technique
+	{
+		pass
+		{
+			vertex_program_ref Object_VP
+			{
+				param_named tiling float2 3 3
+			}
+			fragment_program_ref Object_FP
+			{
+				param_named glossMult float 0.05
+			}
+			texture_unit diffuseMap
+			{
+				texture MetalFloorsRusted0045_L.dds
+			}
+			texture_unit normalMap
+			{
+				texture MetalFloorsRusted0045_L_n.dds
+			}
+			texture_unit metalnessMap
+			{
+				texture black.dds
+			}
+		}
+	}
+}
+
+material FBSkyCopperMach : StaticObject
+{
+	technique
+	{
+		pass
+		{
+			vertex_program_ref Object_VP
+			{
+				param_named tiling float2 2 2
+			}
+			fragment_program_ref Object_FP
+			{
+				param_named glossMult float 0.08
+			}
+			texture_unit diffuseMap
+			{
+				texture RustSheet_DIF.dds
+			}
+			texture_unit normalMap
+			{
+				texture RustSheet_NML.dds
+			}
+			texture_unit metalnessMap
+			{
+				texture black.dds
+			}
+		}
+	}
+}
+
+material FBSkyTankPlate : StaticObject
+{
+	technique
+	{
+		pass
+		{
+			vertex_program_ref Object_VP
+			{
+				param_named tiling float2 2 2
+			}
+			fragment_program_ref Object_FP
+			{
+				param_named glossMult float 0.04
+			}
+			texture_unit diffuseMap
+			{
+				texture DirtPLates-RUSTY_DIF.dds
+			}
+			texture_unit normalMap
+			{
+				texture DirtPLates-RUSTY_NML.dds
+			}
+			texture_unit metalnessMap
+			{
+				texture black.dds
+			}
+		}
+	}
+}
+
+material FBSkyPitDark : StaticObject
+{
+	technique
+	{
+		pass
+		{
+			vertex_program_ref Object_VP
+			{
+				param_named tiling float2 2 2
+			}
+			fragment_program_ref Object_FP
+			{
+				param_named glossMult float 0.01
+			}
+			texture_unit diffuseMap
+			{
+				texture black.dds
+			}
+			texture_unit normalMap
+			{
+				texture MetalFloorsRusted0045_L_n.dds
+			}
+			texture_unit metalnessMap
+			{
+				texture black.dds
+			}
+		}
+	}
+}

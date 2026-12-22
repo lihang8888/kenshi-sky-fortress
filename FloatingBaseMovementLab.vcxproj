@@ -1,0 +1,41 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration><Platform>x64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <ProjectGuid>{9DC05B2B-838A-4E51-80A9-E3D39CE41A7D}</ProjectGuid>
+    <Keyword>MakeFileProj</Keyword>
+    <RootNamespace>FloatingBaseMovementLab</RootNamespace>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Label="Configuration">
+    <ConfigurationType>Makefile</ConfigurationType>
+    <PlatformToolset>v143</PlatformToolset>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <PropertyGroup>
+    <NMakeBuildCommandLine>powershell.exe -NoProfile -ExecutionPolicy Bypass -File &quot;$(ProjectDir)build.ps1&quot; -Target MovementLab</NMakeBuildCommandLine>
+    <NMakeReBuildCommandLine>$(NMakeBuildCommandLine)</NMakeReBuildCommandLine>
+    <NMakeOutput>$(ProjectDir)build\MovementLab\release\FloatingBaseMovementLab.dll</NMakeOutput>
+    <NMakeIncludeSearchPath>$(ProjectDir)deps\KenshiLib\Include;$(ProjectDir)deps\KenshiLib\Include\ogre;$(ProjectDir)deps\boost_1_60_0;$(NMakeIncludeSearchPath)</NMakeIncludeSearchPath>
+    <OutDir>$(ProjectDir)build\MovementLab\release\</OutDir>
+    <IntDir>$(ProjectDir)build\ide-movement\</IntDir>
+  </PropertyGroup>
+  <ItemGroup><ClCompile Include="src\FloatingBaseMovementLab.cpp" /></ItemGroup>
+  <ItemGroup><ClInclude Include="src\MovementControls.h" /><ClInclude Include="src\StationarySync.h" /><ClInclude Include="src\BuildingPlacement.h" /><ClInclude Include="src\PassengerTransfer.h" /><ClInclude Include="src\AutoSync.h" /><ClInclude Include="src\TransientSeeds.h" /><ClInclude Include="src\DeckGeometryDiagnostics.h" /><ClInclude Include="src\DeckSave.h" /><ClInclude Include="src\PassengerFollow.h" /><ClInclude Include="src\DeckMoveIntent.h" /><ClInclude Include="src\TrialFlight.h" /></ItemGroup>
+  <ItemGroup><ClInclude Include="src\DeckCoverage.h" /><ClInclude Include="src\IndependentDeck.h" /><ClInclude Include="src\NavigationScratch.h" /><ClInclude Include="src\IndependentGeneration.h" /></ItemGroup>
+  <ItemGroup><ClInclude Include="src\DeckProbe.h" /><ClInclude Include="src\NativeDeckProbe.h" /><ClInclude Include="src\NativeDeckSignatures.inc" /></ItemGroup>
+  <ItemGroup><ClInclude Include="src\NativeDeckCharacter.h" /><ClInclude Include="src\NativeDeckCharacterSignatures.inc" /><ClInclude Include="src\NativePlatformMotion.h" /><ClInclude Include="src\NativeCollisionStrings.h" /><ClInclude Include="src\NativePlatformMotionSignatures.inc" /><ClInclude Include="src\DeckTranslation.h" /></ItemGroup>
+  <ItemGroup><None Include="build.ps1" /><None Include="mod\FloatingBaseMovementLab\RE_Kenshi.json" /></ItemGroup>
+  <ItemGroup><ClInclude Include="src\NativeColliderState.h" /><ClInclude Include="src\NavigationRebuild.h" /><ClInclude Include="src\DeckGroup.h" /><ClInclude Include="src\DeckDrive.h" /></ItemGroup>
+  <ItemGroup><ClInclude Include="src\VehicleSelection.h" /><ClInclude Include="src\VehicleCatalog.h" /><ClInclude Include="src\VehicleAnchors.h" /><ClInclude Include="src\VehicleRuntime.inc" /><ClInclude Include="src\VehicleInteraction.h" /><ClInclude Include="src\VehicleViewport.h" /><ClInclude Include="src\VehicleInteractionRuntime.inc" /><ClInclude Include="src\VehicleInteractionInstall.inc" /></ItemGroup>
+  <ItemGroup><ClInclude Include="src\DeckCruise.h" /><ClInclude Include="src\VehicleGround.h" /><ClInclude Include="src\VehicleGroundRuntime.inc" /><ClInclude Include="src\VehicleExtensionsInstall.inc" /></ItemGroup>
+  <ItemGroup><ClInclude Include="src\DeckRigid.h" /><ClInclude Include="src\DeckYaw.h" /><ClInclude Include="src\NativeRigidApi.h" /></ItemGroup>
+  <ItemGroup><ClInclude Include="src\DeckFixtureHull.h" /><ClInclude Include="src\DeckRouteFrame.h" /></ItemGroup>
+  <ItemGroup><ClInclude Include="src\VehicleCollision.h" /><ClInclude Include="src\NativeVehicleCollision.h" /><ClInclude Include="src\VehicleCollisionRuntime.inc" /><ClInclude Include="src\VehicleCockpit.h" /><ClInclude Include="src\VehicleCockpitRuntime.inc" /><ClInclude Include="src\VehicleDrivingInstall.inc" /><ClInclude Include="src\NativeInputEventAbi.h" /><ClInclude Include="src\VehicleAltitude.h" /><ClInclude Include="src\VehicleAvoidance.h" /><ClInclude Include="src\VehicleAltitudeRuntime.inc" /><ClInclude Include="src\VehicleDashboardRuntime.inc" /><ClInclude Include="src\VehicleDashboardUI.inc" /></ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+</Project>

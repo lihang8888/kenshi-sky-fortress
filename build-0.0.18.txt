@@ -1,0 +1,65 @@
+FloatingBaseMovementLab.cpp
+D:\workspace\kenshi platform\deps\KenshiLib\Include\mygui/common/baselayout/BaseLayout.h(261) : warning C4091: '__declspec(dllimport)' : ignored on left of 'wraps::BaseLayout' when no variable is declared
+D:\workspace\kenshi platform\build\include\kenshi/NavMesh.h(17) : warning C4099: 'EdgePathNode' : type name first seen using 'struct' now seen using 'class'
+        D:\workspace\kenshi platform\deps\KenshiLib\Include\kenshi/HavokCharacter.h(11) : see declaration of 'EdgePathNode'
+D:\workspace\kenshi platform\build\include\kenshi/NavMesh.h(18) : warning C4099: 'EdgeCache' : type name first seen using 'struct' now seen using 'class'
+        D:\workspace\kenshi platform\deps\KenshiLib\Include\kenshi/HavokCharacter.h(27) : see declaration of 'EdgeCache'
+D:\workspace\kenshi platform\deps\KenshiLib\Include\kenshi/util/UtilityT.h(19) : warning C4099: 'NxShape' : type name first seen using 'class' now seen using 'struct'
+        D:\workspace\kenshi platform\deps\KenshiLib\Include\kenshi/PhysicsActual.h(17) : see declaration of 'NxShape'
+D:\workspace\kenshi platform\deps\KenshiLib\Include\kenshi/util/UtilityT.h(20) : warning C4099: 'NxMat33' : type name first seen using 'class' now seen using 'struct'
+        D:\workspace\kenshi platform\deps\KenshiLib\Include\kenshi/PhysicsActual.h(376) : see declaration of 'NxMat33'
+D:\workspace\kenshi platform\deps\KenshiLib\Include\kenshi/util/UtilityT.h(21) : warning C4099: 'NxBox' : type name first seen using 'class' now seen using 'struct'
+        D:\workspace\kenshi platform\deps\KenshiLib\Include\kenshi/PhysicsActual.h(478) : see declaration of 'NxBox'
+   Creating library D:\workspace\kenshi platform\build\MovementLab\release\FloatingBaseMovementLab.lib and object D:\workspace\kenshi platform\build\MovementLab\release\FloatingBaseMovementLab.exp
+Generating code
+Finished generating code
+Built: D:\workspace\kenshi platform\build\MovementLab\release\FloatingBaseMovementLab.dll
+Mod package: D:\workspace\kenshi platform\mod\FloatingBaseMovementLab
+MovementControlsTests.cpp
+Generating code
+Finished generating code
+PASS: step validation, six directions, yaw, horizontal projection, consecutive moves, undo/reset state, invalid inputs.
+StationarySyncTests.cpp
+Generating code
+Finished generating code
+PASS: native height reconstruction regression, slopes/water/reset, position rejection, staged sync, queues, pause, timeout and retry rules.
+PassengerTransferTests.cpp
+Generating code
+Finished generating code
+PASS: passenger membership, relative offsets, reset, invalid input, drop detection and navigation evidence including airborne-ground rejection.
+AutoSyncTests.cpp
+Generating code
+Finished generating code
+PASS: automatic sync debounce, paused edits, engine busy gate, single dispatch, manual cancel and toggle.
+TransientSeedsTests.cpp
+Generating code
+Finished generating code
+PASS: airborne seed conversion, native/default seed preservation, growth, allocation failure, borrowed storage, transient restoration and zone filtering.
+DeckGeometryDiagnosticsTests.cpp
+Generating code
+Finished generating code
+PASS: elevated geometry vs ground, triangle boundaries, terrain prefix, vertical walls, winding, generated polygon and invalid index/range checks.
+DeckSaveTests.cpp
+Generating code
+Finished generating code
+PASS: per-save deck metadata, full object identities, relative height, pose validation, corruption and stale-data rejection.
+PassengerFollowTests.cpp
+Generating code
+Finished generating code
+PASS: immediate relative follow, consecutive edits/undo, idle correction suppression, 30 Hz bound, pause, release, stale target and timeout.
+DeckMoveIntentTests.cpp
+Generating code
+Finished generating code
+PASS: deck order rebasing, latest command, stop/replacement, strict resume eligibility, redundant teleport suppression and bounded handoff window.
+TrialFlightTests.cpp
+Generating code
+Finished generating code
+PASS: bounded horizontal trial, pause, 30 Hz, slow-frame bound, exact finish, manual stop and deferred reconstruction across native busy state.
+DeckCoverageTests.cpp
+Generating code
+Finished generating code
+PASS: missing-half zone regression, independent physical coverage, translation/lift, duplicate suppression and bounded seed priority.
+IndependentDeckTests.cpp
+Generating code
+Finished generating code
+PASS: independent native topology copy, XYZ/local conversion, zone-seam connectivity, disconnected coverage, missing samples, wrong floor and malformed/external/one-way links.

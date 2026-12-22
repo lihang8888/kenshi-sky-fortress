@@ -1,0 +1,316 @@
+﻿{
+    "modName":  "FloatingBaseMovementLab",
+    "version":  "0.0.46.189",
+    "generatedAt":  "2026-12-23T02:40:27.8156603+08:00",
+    "fileCount":  59,
+    "totalBytes":  18453824,
+    "totalMB":  17.6,
+    "zipArchive":  {
+                       "file":  "FloatingBaseMovementLab-0.0.46.189.zip",
+                       "bytes":  4921982,
+                       "sha256":  "0D7EC3428A112F81269FB1982D253FA8DBF7CBF7B5691A7C511718DE1E3E8200"
+                   },
+    "previewImage":  {
+                         "file":  "preview_1024.jpg",
+                         "dimensions":  "1024x1024",
+                         "bytes":  193524,
+                         "sha256":  "7AF1BF9B45B3B8A3C8C42BE304B80BA7C59C4868000EC5966A266A665926D974"
+                     },
+    "files":  [
+                  {
+                      "path":  "buildings/SkyFortress/FBSkyAnchor.mesh",
+                      "bytes":  13711,
+                      "sha256":  "F97A709E2F7408888DF378230E7BF3028C706FC9C299A0778D8BC1D8CA3480CF"
+                  },
+                  {
+                      "path":  "buildings/SkyFortress/FBSkyBatteryBay.mesh",
+                      "bytes":  178451,
+                      "sha256":  "05CBDC69537F8B1EBE7FBBA016B8216269A71511D29E6136FD40F1B8C35D3C19"
+                  },
+                  {
+                      "path":  "buildings/SkyFortress/FBSkyBatteryBay_COL.xml",
+                      "bytes":  1110,
+                      "sha256":  "A9282D09BAFE665385C13757A1BD726C666B67323F2FF69A9D0AA64AC11FB9EB"
+                  },
+                  {
+                      "path":  "buildings/SkyFortress/FBSkyBatteryCopper.mesh",
+                      "bytes":  161030,
+                      "sha256":  "6F933776286C2DEF0F541893974A1506E4ADFF7B1BA13E1454A6639E9D81F8F7"
+                  },
+                  {
+                      "path":  "buildings/SkyFortress/FBSkyBatteryDetail.mesh",
+                      "bytes":  31142,
+                      "sha256":  "DA00F6690A70055A180C603368734ED9F94D65D2A0A16D0BE7F4C9061388AEFF"
+                  },
+                  {
+                      "path":  "buildings/SkyFortress/FBSkyBatteryGlow.mesh",
+                      "bytes":  166572,
+                      "sha256":  "9D0811DF5778C5D413DE999799670D119699BDA1D893D7774165B8187EE17939"
+                  },
+                  {
+                      "path":  "buildings/SkyFortress/FBSkyBatteryPit.mesh",
+                      "bytes":  12131,
+                      "sha256":  "B4C92E1545A5ACF5DF0EC09DA16489A4E225E07F1790A10DD64D21F24CA980AA"
+                  },
+                  {
+                      "path":  "buildings/SkyFortress/FBSkyBlueGlow.dds",
+                      "bytes":  349652,
+                      "sha256":  "3DB10ABF7DBD3E355329C87DE13E4DB4DFB03C8335623C133FC2E8A8D3BBE109"
+                  },
+                  {
+                      "path":  "buildings/SkyFortress/FBSkyBoom.mesh",
+                      "bytes":  19253,
+                      "sha256":  "A92BE28773546623FDF778AF3A1C3C8A1FF20500F7A1ED3DB915D9FA63284950"
+                  },
+                  {
+                      "path":  "buildings/SkyFortress/FBSkyCable.mesh",
+                      "bytes":  4206,
+                      "sha256":  "A341950777180F65405A204C1FAE0228C863EEB4E8536EBB07966734F5CCBBD2"
+                  },
+                  {
+                      "path":  "buildings/SkyFortress/FBSkyCanvas.dds",
+                      "bytes":  5592532,
+                      "sha256":  "6A819DD26820CE20DD0F98229A52870963006933C175B06AF1F757870A543DC4"
+                  },
+                  {
+                      "path":  "buildings/SkyFortress/FBSkyCorePiston.mesh",
+                      "bytes":  17675,
+                      "sha256":  "6F47F8CB75BDF3833D396F4E7D3B78322B3927ED0AD9700DD83C354AD865E211"
+                  },
+                  {
+                      "path":  "buildings/SkyFortress/FBSkyCoreRotor.mesh",
+                      "bytes":  39058,
+                      "sha256":  "D9E504206754701212D0143C783D4DE31FA4112D3F80F4871CFD7FB2E9EE696B"
+                  },
+                  {
+                      "path":  "buildings/SkyFortress/FBSkyEmissiveFlat_n.dds",
+                      "bytes":  21972,
+                      "sha256":  "DE4F9962C5FB208E7B6C7EFDAE75B7AAACAF249F34EC7B6D0B08730BDAD0B106"
+                  },
+                  {
+                      "path":  "buildings/SkyFortress/FBSkyEnvelope.mesh",
+                      "bytes":  443769,
+                      "sha256":  "A0BC26093601AC7E63B72FEB1024187B1BCF5BDFADB1822C09CB15958BCEE42E"
+                  },
+                  {
+                      "path":  "buildings/SkyFortress/FBSkyGantry.mesh",
+                      "bytes":  54103,
+                      "sha256":  "B997354A0C9FAB99FD5BD5B90B03FD1A695ED463F8BD3AD9D1081FE8786E0A48"
+                  },
+                  {
+                      "path":  "buildings/SkyFortress/FBSkyKeelIron.mesh",
+                      "bytes":  2638797,
+                      "sha256":  "54BBA831FF6BA1CD25FD75B78D783BF6508D0E11E2BCEB921387A4336B5BBD9B"
+                  },
+                  {
+                      "path":  "buildings/SkyFortress/FBSkyLowerAccent.mesh",
+                      "bytes":  38268,
+                      "sha256":  "166E11AB615DF1879222EC73A05A548F25ECF78CA7DDA76F4BC8C1B3420860D5"
+                  },
+                  {
+                      "path":  "buildings/SkyFortress/FBSkyLowerCopper.mesh",
+                      "bytes":  38268,
+                      "sha256":  "AC5241EF638BD5F61E039F316319DD02A3476E7C2D8BDB5144B37A2EA621A3B4"
+                  },
+                  {
+                      "path":  "buildings/SkyFortress/FBSkyLowerGallery.mesh",
+                      "bytes":  304381,
+                      "sha256":  "2EB025AE92306D3DAF1246E2D9E2CA21CE6C3F8B230A94908B08C57D9F924ED8"
+                  },
+                  {
+                      "path":  "buildings/SkyFortress/FBSkyLowerGallery_COL.xml",
+                      "bytes":  6204,
+                      "sha256":  "2D6EF36C764E34649918A888DDB5892E3D01AE7CE885E96EF23A69CA1599D009"
+                  },
+                  {
+                      "path":  "buildings/SkyFortress/FBSkyMast.mesh",
+                      "bytes":  67565,
+                      "sha256":  "AE6B99FC82456AC8E7B9BDFDE5CD91950033ED4399444BFE8353562FA79C6030"
+                  },
+                  {
+                      "path":  "buildings/SkyFortress/FBSkyOxide.mesh",
+                      "bytes":  413670,
+                      "sha256":  "6C3AB2CC4588C9F18C511FAB822284AFBCE6E3FA03FB140E2A80D8D9CD02DD89"
+                  },
+                  {
+                      "path":  "buildings/SkyFortress/FBSkyPatch.mesh",
+                      "bytes":  206166,
+                      "sha256":  "2EB0587C28E9FB311CD348CFB510AF17998CC50A6AFB5B58647C91D4D2AC8A61"
+                  },
+                  {
+                      "path":  "buildings/SkyFortress/FBSkyPitDark.dds",
+                      "bytes":  21972,
+                      "sha256":  "666AEEFE3EFF54134B937302EE3BACCE11825562C119BCCDF08251FCA59B97C4"
+                  },
+                  {
+                      "path":  "buildings/SkyFortress/FBSkyPowerCopper.mesh",
+                      "bytes":  64404,
+                      "sha256":  "BE41D6D7EA85AF5CD3A73C3A7DE96A0DB21A0EFC45F3AA4F0F6BB0D45B2F639C"
+                  },
+                  {
+                      "path":  "buildings/SkyFortress/FBSkyPowerCore.mesh",
+                      "bytes":  66778,
+                      "sha256":  "FD190B9683D5E7920ED212CE2662732F26E8131E2E4A557A0A889FF0249FF1A1"
+                  },
+                  {
+                      "path":  "buildings/SkyFortress/FBSkyPowerCore_COL.xml",
+                      "bytes":  1106,
+                      "sha256":  "1B4260582B20718CCD5AEBCD10B793474939CB22D69D448AFD88FA68736B300C"
+                  },
+                  {
+                      "path":  "buildings/SkyFortress/FBSkyPowerDetail.mesh",
+                      "bytes":  45396,
+                      "sha256":  "859C455823100713C48A3123FD667175236E40FA6CA25C3EB50FFA5F47B0090E"
+                  },
+                  {
+                      "path":  "buildings/SkyFortress/FBSkyPowerPit.mesh",
+                      "bytes":  12129,
+                      "sha256":  "79BC68F73C04A614FB7C2E83CE3B3E3122D404E29D65660C9C6777E8082355BA"
+                  },
+                  {
+                      "path":  "buildings/SkyFortress/FBSkyRam.mesh",
+                      "bytes":  18460,
+                      "sha256":  "2D72257AF5DA0791C5AD91899C86C6C9E0F62D9789AEB0C7EFBA75E2B802F5B1"
+                  },
+                  {
+                      "path":  "buildings/SkyFortress/FBSkyScute.mesh",
+                      "bytes":  183198,
+                      "sha256":  "A16A170532D4AA4EC5C4A0147435F78A178442CC7197DFF94DF790472FA60B81"
+                  },
+                  {
+                      "path":  "buildings/SkyFortress/FBSkySheet.mesh",
+                      "bytes":  514254,
+                      "sha256":  "AD7015DD1C3F7E13B8527DD653096B34D7A5A04A60B90A33E29B1D10A9854510"
+                  },
+                  {
+                      "path":  "buildings/SkyFortress/FBSkyStairDeck.mesh",
+                      "bytes":  35890,
+                      "sha256":  "CA828C856F9171A7FE61F1E2A31A47D77C73C231FC14A822499C1F076D8CD915"
+                  },
+                  {
+                      "path":  "buildings/SkyFortress/FBSkyStairFlight.mesh",
+                      "bytes":  88164,
+                      "sha256":  "E83330DC39A75A07DAD59794C70FF39726349891E70728F46CEFFFB6703DB3FA"
+                  },
+                  {
+                      "path":  "buildings/SkyFortress/FBSkySteamPuff.dds",
+                      "bytes":  87508,
+                      "sha256":  "8612E20C193594BF674A3B7BB554AFD56614FBC5A7AC4F6A6645EF0E2F575F49"
+                  },
+                  {
+                      "path":  "buildings/SkyFortress/FBSkySteamPuff.mesh",
+                      "bytes":  1436,
+                      "sha256":  "0F5F01C03CC9DB89373EE62F8554A863A126BEB6E8B7C4EE74D63E62EF70FABC"
+                  },
+                  {
+                      "path":  "buildings/SkyFortress/FBSkyWaterCopper.mesh",
+                      "bytes":  62820,
+                      "sha256":  "84322729E15D8432A0050C7D7FB8AABDE67A0CD285721B5E34D34B3D4A239D6D"
+                  },
+                  {
+                      "path":  "buildings/SkyFortress/FBSkyWaterDetail.mesh",
+                      "bytes":  62028,
+                      "sha256":  "EBB7F921EBB5E562DF59B790BE4F594DA761D8A036B7E2D18EB04CBF22F3B258"
+                  },
+                  {
+                      "path":  "buildings/SkyFortress/FBSkyWaterPlate.mesh",
+                      "bytes":  37475,
+                      "sha256":  "796C0B828B10E591029DA9A1913FB10B626F2F513F25A3BA09DB751ECC81C24A"
+                  },
+                  {
+                      "path":  "buildings/SkyFortress/FBSkyWaterPump.mesh",
+                      "bytes":  50146,
+                      "sha256":  "9C3249F49863A6517779C7AA57277BB4653AF6AE2F42D2DBD325184735A8FEA8"
+                  },
+                  {
+                      "path":  "buildings/SkyFortress/FBSkyWaterPump_COL.xml",
+                      "bytes":  1106,
+                      "sha256":  "88B21631C6DA821AB1692423233203B5CC9129F4DD5B4DB8FA680321D19E9042"
+                  },
+                  {
+                      "path":  "buildings/SkyFortress/FBSkyWaypointArrow.mesh",
+                      "bytes":  5006,
+                      "sha256":  "77007231764C3D08851C702AE512CDD383D821772C9D524D6934C466B6D295C7"
+                  },
+                  {
+                      "path":  "buildings/SkyFortress/FBSkyWaypointRing.mesh",
+                      "bytes":  47773,
+                      "sha256":  "023FA7242354BB81B16FD5E00AA495AF932F5A11CFE91554A2ABE2126012C3BF"
+                  },
+                  {
+                      "path":  "buildings/SkyFortress/FBSkyWinchPad.mesh",
+                      "bytes":  73493,
+                      "sha256":  "8CA2182D15B21A636C2065D366034B82F59013E4D9D175D75D328596DCE8B405"
+                  },
+                  {
+                      "path":  "buildings/SkyFortress/FBSkyWinchPad_COL.xml",
+                      "bytes":  846,
+                      "sha256":  "D58C69F063B4B186CEAC092B5C7D7FBCC709FC9509C9B1380E4530D2C65B91DF"
+                  },
+                  {
+                      "path":  "buildings/SkyFortress/SkyFortress.mesh",
+                      "bytes":  93708,
+                      "sha256":  "C3ABB4BF7059F91A5C78B9EE95FE9DAB12E2BCFF61E854233CD2A668C36AE276"
+                  },
+                  {
+                      "path":  "buildings/SkyFortress/SkyFortress_1000x1200_COL.xml",
+                      "bytes":  10812,
+                      "sha256":  "0E3C0CC9DCF469FFFF1CB811EEC7FEE0C718FDBA526B380918C87711B4DE871C"
+                  },
+                  {
+                      "path":  "buildings/SkyFortress/SkyFortressHull.material",
+                      "bytes":  3530,
+                      "sha256":  "58E5E66F9F9F8686939C34C484F5D094E32681416DDE882D05B225914026D388"
+                  },
+                  {
+                      "path":  "buildings/SkyFortress/SkyFortressHull.mesh",
+                      "bytes":  3715924,
+                      "sha256":  "C81481902E1857E962FBE1E5C5DE65552088747088DB47EB025295DD66D873B7"
+                  },
+                  {
+                      "path":  "FloatingBaseMovementLab.dll",
+                      "bytes":  2259968,
+                      "sha256":  "F5C4B17C9289EECD3E06B95F659F97730A7A5684C0872C1C9939763E1FFA1B62"
+                  },
+                  {
+                      "path":  "FloatingBaseMovementLab.mod",
+                      "bytes":  20012,
+                      "sha256":  "72387E105FFDCBBCBEEA099AAC122E805CF9C0D9325814CD4F9FD7F6D1E4896E"
+                  },
+                  {
+                      "path":  "LICENSE",
+                      "bytes":  35149,
+                      "sha256":  "3972DC9744F6499F0F9B2DBF76696F2AE7AD8AF9B23DDE66D6AF86C9DFB36986"
+                  },
+                  {
+                      "path":  "licenses/kenshi-modkit-MIT.txt",
+                      "bytes":  1069,
+                      "sha256":  "DB3BE30793A53A2AE6EE4CC07904F489AC85E560E79E70C60CCF712C138F57F2"
+                  },
+                  {
+                      "path":  "RE_Kenshi.json",
+                      "bytes":  49,
+                      "sha256":  "CBFFC367FF467E2D12BE202C10116FA737273F7E304944CF9484F6E0D25FD073"
+                  },
+                  {
+                      "path":  "README.txt",
+                      "bytes":  5331,
+                      "sha256":  "FA40C70D06AE4350DEE05ABFAA1A2CC1E8CD314237449A9CC501E512360CF65C"
+                  },
+                  {
+                      "path":  "settings.ini",
+                      "bytes":  288,
+                      "sha256":  "F26C6273C5EBEC0D66EF8CFC47EBB84055B323AEF6168C17B479470463E33C4F"
+                  },
+                  {
+                      "path":  "THIRD_PARTY.md",
+                      "bytes":  1494,
+                      "sha256":  "63251EA5AB36CA67CF9C34BC8539813AAF205417B700259854AA7E6C850472CF"
+                  },
+                  {
+                      "path":  "操作说明.txt",
+                      "bytes":  5416,
+                      "sha256":  "A4F6F09229F803F38B9B6346759BAE7012108C3AE3FCAF1C8916A916FA4333FA"
+                  }
+              ]
+}

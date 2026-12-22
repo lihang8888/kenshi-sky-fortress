@@ -1,0 +1,35 @@
+{
+  "sources": {
+    "gamedata.base": "ea6130f4b0d973862d4dd84e26f1b2fc6202212c64a61f267fc6f151f07319d4",
+    "Newwworld.mod": "34bf2754933bac39870dcb09b826e1ae0ab896b23092c2ffb99918cfe4ffd211",
+    "rebirth.mod": "23b4a8cc214badbb04c3e28c1a082f20e759c96510cc2a7ffd6ff2663e849689"
+  },
+  "records": [
+    [
+      "100005-FloatingBaseMovementLab.mod",
+      "巨型浮空基地",
+      "sky_fortress"
+    ],
+    [
+      "100007-FloatingBaseMovementLab.mod",
+      "舷梯绞盘台",
+      "gangway_winch"
+    ],
+    [
+      "100009-FloatingBaseMovementLab.mod",
+      "舰载轮机动力舱",
+      "power_core"
+    ],
+    [
+      "100012-FloatingBaseMovementLab.mod",
+      "舰载主电容阵列",
+      "battery_bay"
+    ],
+    [
+      "100014-FloatingBaseMovementLab.mod",
+      "舰载储水抽水站",
+      "water_pump"
+    ]
+  ],
+  "sha256": "72387e105ffdcbbcbeea099aac122e805cf9c0d9325814cd4f9fd7f6d1e4896e"
+}
