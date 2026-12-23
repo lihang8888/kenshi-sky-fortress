@@ -163,9 +163,14 @@
             if(!active() || it==waiting.end()) return false;
             parent=it->second;return true;
         }
-        void finishLight(const DeckSave::Identity& child)
+        bool finishLight(const DeckSave::BuildingRecord& child,const DeckSave::Identity& savedParent,
+            const DeckSave::Identity& before,const DeckSave::Identity& after,
+            const DeckSave::Identity& parent,const DeckSave::Identity& mounted)
         {
-            Lock guard(mutex);waiting.erase(child);
+            Lock guard(mutex);
+            const auto it=liveLoaded.find(LiveKey(child.instanceID,child.templateID));
+            return active() && checked && it!=liveLoaded.end() &&
+                DeckLoadIdentity::CommitMount(waiting,child.identity,savedParent,before,after,parent,mounted,it->second);
         }
         void upsertRoom(const DeckZoneSave::LoadedRoom& room)
         {

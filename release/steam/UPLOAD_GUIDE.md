@@ -43,7 +43,7 @@ powershell -ExecutionPolicy Bypass -File .\build\stage_steam_release.ps1 -Mode P
 3. 进入 FCS 后，点击左上角的 **Steam Workshop** 按钮打开上传界面：
    - **Title（标题）**：从 [`STEAM_WORKSHOP_COPY.md`](STEAM_WORKSHOP_COPY.md) 复制。
    - **Tags（标签）**：勾选 `Buildings`、`Gameplay`。
-   - **Description（介绍）**：从 [`STEAM_WORKSHOP_COPY.md`](STEAM_WORKSHOP_COPY.md) 复制 BBCode 正文（记得把 `<你的 GitHub 仓库链接>` 填上实际公开源码链接以符合 GPLv3）。
+   - **Description（介绍）** 从[中文正文](STEAM_WORKSHOP_ZH.txt)或[英文正文](STEAM_WORKSHOP_EN.txt)全文复制，替换原介绍。两份纯文本都已包含源码链接。
    - **Visibility（可见性）**：**建议首次选 `Hidden`（隐藏）或 `Friends-Only`（仅好友）**，自己实测订阅通过后再改为 `Public`。
    - **Load Preview Image**：点击选择 [`release\steam\preview_1024.jpg`](preview_1024.jpg)（或你自备的正方形 `< 1 MB` `.jpg` 实机截图）。
 4. 点击 **Upload / Submit** 等待上传完成。上传成功后关闭 FCS。

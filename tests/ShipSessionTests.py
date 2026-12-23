@@ -41,3 +41,50 @@ for boundary in (['T1 DECK_SAVE_FAILED: missing'],lines,[]):
     assert sample['reloads'][0]['buildingCountsMatch'] is None
 assert not journey([boot,save,enter,buildings])['reloads'][0]['complete']
 print('PASS journey: slot, restart, version, failed save, incomplete load, missing building, preview and work windows')
+
+from report_idle_crew import trace
+sample = [
+    'T0 FloatingBaseMovementLab 0.0.46.191 loaded',
+    'T1 DECK_WORK_TRACE verified=1 choose=1 source=1 store=1 requirements=1 walls=1',
+    'T2 VEHICLE_STAIR_RETRACT',
+    'T3 DECK_CREW_WORK character=10:99 enabled=1 assigned=1 planning=1 manual=0 moving=0 action=0 '
+    'goal=0 protected=0 choosing=0 accepted=7 rejected=1 searches=5 choices=20 goals=3 walkDenied=1',
+    'T4 VEHICLE_STAIR_WORK phase=before_deploy character=10:99 private=1 task=none moving=0 '
+    'accepted=7 rejected=1 choices=32 goals=3 walkDenied=5',
+    'T5 VEHICLE_STAIR_DEPLOY',
+    'T6 DECK_CHARACTER_PATH character=10:99 accepted=1 requests=9',
+    'T7 VEHICLE_STAIR_WORK phase=before_release character=10:99 private=1 task=1 moving=1 '
+    'accepted=8 rejected=1 choices=34 goals=4 walkDenied=5',
+    'T8 VEHICLE_STAIR_OPEN',
+]
+attempt = trace(sample)[0]
+idle = attempt['idle']['10:99']
+assert attempt['probes']['choose']=='1' and idle['firstPrivatePath']['time']=='T6'
+assert idle['fromIdleSample']==dict(choices=12,goals=0,accepted=0,rejected=0,walkDenied=4)
+assert idle['duringDeploy']==dict(choices=2,goals=1,accepted=1,rejected=0,walkDenied=0)
+assert trace(sample[:7]+['T6 DECK_CHARACTER_ATTACHED character=10:99']+sample[7:])[0]['idle']['10:99']['duringDeploy'] is None
+assert trace([s.replace('choices=34','choices=1') for s in sample])[0]['idle']['10:99']['duringDeploy'] is None
+assert trace([s.replace('manual=0','manual=1') for s in sample])[0]['idle']=={}
+assert trace(sample+[sample[0]])==[]
+rebake = 'T3 VEHICLE_DECK_NAVMESH_REBAKED passengers=21'
+assert trace(sample[:4]+[rebake]+sample[4:])[0]['idle']=={}
+review = sample[3].replace('choices=20','choices=2').replace('goals=3','goals=0')
+after = trace(sample[:4]+[rebake,review]+sample[4:])[0]['idle']['10:99']
+assert len(after['samples'])==1 and after['fromIdleSample']['choices']==30
+assert trace(sample[:7]+[rebake]+sample[7:])[0]['idle']['10:99']['duringDeploy'] is None
+interior = 'T6 VEHICLE_STAIR_INTERIOR_REBAKE remaining=11'
+assert trace(sample[:7]+[interior]+sample[7:])[0]['idle']['10:99']==idle
+local = trace([s.replace('choices=20','wallDenied=3 wallLocal=2 choices=20')
+               .replace('choices=32','wallDenied=13 wallLocal=10 choices=32') for s in sample])[0]
+delta = local['idle']['10:99']['fromIdleSample']
+assert delta['wallDenied']==10 and delta['wallLocal']==8 and 'wallErrors' not in delta
+faces = trace([s.replace('choices=20','wallNoFace=1 wallBadFeet=2 wallSplit=0 wallMixedLocal=0 lastWallTarget=951 choices=20')
+               .replace('choices=32','wallNoFace=7 wallBadFeet=2 wallSplit=1 wallMixedLocal=5 lastWallTarget=1005 choices=32')
+               for s in sample])[0]['idle']['10:99']['fromIdleSample']
+assert [faces[k] for k in ('wallNoFace','wallBadFeet','wallSplit','wallMixedLocal')]==[6,0,1,5]
+assert 'lastWallTarget' not in faces
+areas = trace([s.replace('choices=20','wallSameFloor=2 wallOutside=1 wallMixedUnknown=3 choices=20')
+               .replace('choices=32','wallSameFloor=10 wallOutside=1 wallMixedUnknown=4 choices=32')
+               for s in sample])[0]['idle']['10:99']['fromIdleSample']
+assert [areas[k] for k in ('wallSameFloor','wallOutside','wallMixedUnknown')]==[8,0,1]
+print('PASS idle crew: cumulative paths, phase deltas, reattachment, reset, manual order and session boundaries')

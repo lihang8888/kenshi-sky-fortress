@@ -39,6 +39,12 @@ int main()
     try
     {
         const VehicleCollision::Box hull=Box(0,100,0,5,5,10);
+        Oracle reverse;reverse.obstacles.push_back(Box(0,100,-12,10,5,5));
+        Check(Predict(reverse,hull).action==CLEAR,"existing contact cancelled retreat");
+        reverse.obstacles.push_back(Box(0,100,22,8,6,3));
+        Check(Predict(reverse,hull).action==STOP_LATE,"new wall ignored during retreat");
+        Oracle deeper;deeper.obstacles.push_back(Box(0,100,12,10,5,5));
+        Check(Predict(deeper,hull).action==STOP_LATE,"forecast allowed pushing through contact");
         Oracle low;low.obstacles.push_back(Box(0,100,160,10,10,1));Plan plan=Predict(low,hull);
         Check(plan.action==CLIMB && plan.rise>18 && plan.rise<19,"distant low obstacle does not produce feasible bounded climb");
         Oracle tall;tall.obstacles.push_back(Box(0,500,160,10,500,1));

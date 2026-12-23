@@ -69,6 +69,9 @@ namespace VehicleAvoidance
                 const double fraction=query.lastFraction();VehicleCollision::Box obstacle;
                 if(!_finite(fraction) || fraction<0 || fraction>1 || !query.bounds(j,obstacle))
                 { out.action=STOP_UNKNOWN;out.tests=query.tests();return out; }
+                if(fraction==0 && query.overlap(j,box) && !query.incomplete() &&
+                    VehicleCollision::LeavingContact(box,motion,j,query)) continue;
+                if(query.incomplete()) { out.action=STOP_UNKNOWN;out.tests=query.tests();return out; }
                 const double rise=obstacle.center.y+obstacle.half.y-(box.center.y-box.half.y)+TOP_GAP;
                 if(!_finite(rise)) { out.action=STOP_UNKNOWN;return out; }
                 if(rise>out.rise) { out.part=i;out.candidate=j; }

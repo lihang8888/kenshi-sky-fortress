@@ -8,7 +8,8 @@ A buildable, live-crew, all-terrain drivable mobile airship base mod and native 
 
 Powered by an **independent synchronized deck navmesh** and real-time actor/building motion sync, the Sky Fortress lets your squad walk, use multi-floor stairs, operate workbenches, sleep, fire turrets at ground targets, and board or disembark freely while the airship is flying, climbing, turning, or moored — **with no dedicated pilot required**.
 
-- **Latest Release**: [**v0.0.46.189**](https://github.com/lihang8888/kenshi-sky-fortress/releases/tag/v0.0.46.189)
+- [Steam Workshop 0.0.46.195](https://steamcommunity.com/sharedfiles/filedetails/?id=3861495070) · [Changes and known issue](release/steam/CHANGELOG_0.0.46.195_EN.txt)
+- **Earlier GitHub release** [**v0.0.46.189**](https://github.com/lihang8888/kenshi-sky-fortress/releases/tag/v0.0.46.189)
 - **Direct Archive Download**: [FloatingBaseMovementLab-0.0.46.189.zip](https://github.com/lihang8888/kenshi-sky-fortress/releases/download/v0.0.46.189/FloatingBaseMovementLab-0.0.46.189.zip)
 
 ---

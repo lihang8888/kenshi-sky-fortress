@@ -1,6 +1,7 @@
 ﻿// SPDX-License-Identifier: GPL-3.0-or-later
 // Review normal jobs once after the private surface or drive state changes.
 // This never constructs a gangway, refreshes the global mesh or runs AI inline.
+#include "DeckWorkTrace.inc"
     bool g_workReviewReady=false;
     void InstallDeckWorkReview(intptr_t base)
     {
@@ -9,6 +10,7 @@
             MatchesCode(base+0x50C330,0x88,0x86DBC6FCU) && MatchesCode(base+0x790FA0,0x55,0xCC7C82B1U) &&
             MatchesCode(base+0x9F6B,0x5,0x70C23085U) && MatchesCode(base+0x2E7C10,0x40,0x676A7144U);
         Record(g_workReviewReady?"DECK_WORK_REVIEW ready=1":"DECK_WORK_REVIEW ready=0 signature_mismatch");
+        if(g_workReviewReady) DeckWorkTrace::install(base);
     }
 
     bool ReadCrewWorkState(const DeckContext& member,Building* host,Character*& outChar,CharMovement*& outMove,
@@ -87,6 +89,7 @@
             <<" jobs="<<tasks->jobs.count<<" permanent="<<tasks->permajobs.count<<" failures="<<tasks->pathFailures.size()
             <<" accepted="<<accepted<<" rejected="<<rejected<<" queryMisses="<<misses<<" repeatMisses="<<hits
             <<" searches="<<searches<<" reused="<<reused<<" reprojected="<<reprojected<<" coolingDown="<<blocked<<" outside="<<outside;
+        member->workTrace.append(ev);
         Record(ev.str());
     }
 
@@ -255,6 +258,7 @@
                       <<" decision="<<(how==DeckWork::PLAN?"plan":"schedule")
                       <<" failuresCleared="<<clearedFailures<<" jobs="<<tasks->jobs.count
                       <<" permanent="<<tasks->permajobs.count;
+                    member->workTrace.append(ev);
                     Record(ev.str());
                 }
 
@@ -460,8 +464,13 @@
         if(!g_workReviewReady) return;
         if(!DeckCharacterActive() || !Ready() || GangwayOpen() || g_loadRecoveryPending ||
             ou->isLoadingFromASaveGame() || g_sync.busy() || g_follow.active() || g_loadHoldRegistry.count)
-        { source.reset();cycle.cancel();s_watchdogClock=0.0f;s_watchdogSimClock=0.0f;UpdateCrewWorkWatchdogs(DeckContext(),true,0.0f);return; }
+        { DeckWorkTrace::publish(DeckWorkTrace::Snapshot());source.reset();cycle.cancel();s_watchdogClock=0.0f;s_watchdogSimClock=0.0f;UpdateCrewWorkWatchdogs(DeckContext(),true,0.0f);return; }
         const DeckContext owner=NativeDeckCharacter::registry.get();
+        if(DeckWorkTrace::localReady)
+        {
+            try { DeckWorkTrace::refresh(owner); }
+            catch(...) { DeckWorkTrace::publish(DeckWorkTrace::Snapshot());Record("DECK_WORK_STATIONS unavailable=1"); }
+        }
         if(!owner) { source.reset();cycle.cancel();s_watchdogClock=0.0f;s_watchdogSimClock=0.0f;UpdateCrewWorkWatchdogs(DeckContext(),true,0.0f);return; }
         const bool changed=source.lock()!=owner;
         if(changed) { source=owner;s_watchdogClock=0.0f;s_watchdogSimClock=0.0f;UpdateCrewWorkWatchdogs(owner,true,0.0f); }

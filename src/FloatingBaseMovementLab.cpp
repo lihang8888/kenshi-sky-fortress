@@ -3399,6 +3399,7 @@ namespace
                 for(size_t i=0;i<done->samples.size();++i) seeds.push_back(base+done->samples[i]);
                 g_deckSeeds.replace(seeds,TargetKey(g_target),b->getAABB());
                 done->characterDeck->shared->navChildFingerprint=done->navFingerprint;
+                done->characterDeck->shared->workLayoutVerified=done->skyDeck;
                 {
                     std::ostringstream readyEv;
                     readyEv<<"VEHICLE_DECK_NAVMESH_READY host="<<VehicleUID(b)
@@ -4411,8 +4412,14 @@ namespace
         if(!done || done->cancelled || !done->error.empty() || !done->result.complete() ||
             !done->characterDeck || !done->characterDeck->deck.sourceReady())
         {
-            if(currentOwner && currentOwner->shared && done)
-                currentOwner->shared->navChildFingerprint=done->navFingerprint;
+            if(currentOwner && currentOwner->shared && done && TargetKey(currentOwner->platform)==TargetKey(done->target))
+            {
+                // Never mark an unsuccessful replacement as the active
+                // surface. The same layout can retry after the cooldown.
+                g_deferredBakeOwner=currentOwner;
+                g_deferredBakeFingerprint=done->navFingerprint;
+                g_deferredBakeTime=GetTickCount();
+            }
             std::ostringstream failEv;
             failEv<<"VEHICLE_DECK_NAVMESH_REBAKE_FAILED error=\""<<(done?done->error:std::string("null_work"))
                   <<"\" valid="<<(done?done->result.valid:0)
@@ -4444,6 +4451,7 @@ namespace
             newOwner->shared->childFingerprint=currentOwner->shared->childFingerprint;
         }
         newOwner->shared->navChildFingerprint=done->navFingerprint;
+        newOwner->shared->workLayoutVerified=done->skyDeck;
         newOwner->shifts=currentOwner->shifts;
         newOwner->liveShiftVerified=currentOwner->liveShiftVerified;
         newOwner->liveRigidVerified=currentOwner->liveRigidVerified;
@@ -5122,7 +5130,8 @@ namespace
                         {
                             NativeVehicleCollision::Method(solid,NativeFlightPick::BOUNDS);
                             const DeckFlightDeferral::PickBox physical=NativeFlightPick::bounds(solid);
-                            if(!g_deferredFlight.hull.add(physical.localMin,physical.localMax,g_deferredFlight.capturedShipPos))
+                            if(!g_deferredFlight.hull.add(physical.localMin,physical.localMax,g_deferredFlight.capturedShipPos,
+                                cb->getHandle().index,cb->getHandle().serial))
                                 throw std::runtime_error("deferred fixture bounds invalid");
                         }
                         DeferredFlightPhysicsState::PickEntry pe;
@@ -9485,8 +9494,9 @@ namespace
     }
 
     bool RestoreLateLight(Building* host,const Ogre::Quaternion& inv,const DeckSave::Snapshot& snapshot,
-        const DeckSave::BuildingRecord& child,const DeckSave::Identity& parent)
+        const DeckSave::BuildingRecord& child,const DeckSave::Identity& parent,Building*& restored)
     {
+        restored=NULL;
         DeckSave::Identity liveChild,liveParent;
         if(!g_roomLoad.lookupLive(child.instanceID,child.templateID,liveChild)) return false;
         Building* c=SavedHandle(liveChild).getBuilding();
@@ -9519,11 +9529,30 @@ namespace
             if(isTurret) static_cast<TurretBuilding*>(c)->setMountedBuilding(p);
             else static_cast<LightBuilding*>(c)->setMountedBuilding(p);
         }
-        if(!DeckSave::Same(SaveIdentity(c->getMountedBuilding()),liveParent)) return false;
+        // TurretBuilding::setMountedBuilding can re-register the child in
+        // the parent's container. The pre-mount handle is no longer proof.
+        const DeckSave::Identity after=SaveIdentity(c->getHandle());
+        const DeckSave::Identity mounted=SaveIdentity(c->getMountedBuilding());
+        if(!DeckSave::Same(mounted,liveParent) || !DeckSave::Same(SaveIdentity(p->getHandle()),liveParent) ||
+            !SavedChildMatches(c,host,inv,child) || !c->isPhysical() || !p->isPhysical() ||
+            !g_roomLoad.finishLight(child,parent,liveChild,after,liveParent,mounted))
+        {
+            std::ostringstream ev;
+            ev<<"DECK_MOUNT_RECHECK_FAILED uid="<<child.instanceID<<" before="<<liveChild.container<<":"<<liveChild.index
+              <<" after="<<after.container<<":"<<after.index<<" mounted="<<mounted.container<<":"<<mounted.index
+              <<" expected="<<liveParent.container<<":"<<liveParent.index<<" pos="<<c->pos
+              <<" physical="<<c->isPhysical()<<" poseAndIdentity="<<SavedChildMatches(c,host,inv,child);
+            Record(ev.str());
+            return false;
+        }
         c->heightAboveGround=mountedOffset;
-        g_roomLoad.finishLight(child.identity);
         EnsureDeckChildPowerRegistration(host,c);
-        Record((isTurret?"DECK_TURRET_RESTORED uid=":"DECK_LIGHT_RESTORED uid=")+child.instanceID+" parent="+parentUid);
+        restored=c;
+        std::ostringstream ev;
+        ev<<(isTurret?"DECK_TURRET_RESTORED uid=":"DECK_LIGHT_RESTORED uid=")<<child.instanceID<<" parent="<<parentUid
+          <<" before="<<liveChild.container<<":"<<liveChild.index<<" after="<<after.container<<":"<<after.index
+          <<" rekeyed="<<!DeckSave::Same(liveChild,after);
+        Record(ev.str());
         return true;
     }
 
@@ -9564,7 +9593,8 @@ namespace
             const Ogre::Vector3 expected=host->pos+hostRot*Ogre::Vector3(
                 static_cast<float>(rec.localPosition.x),static_cast<float>(rec.localPosition.y),static_cast<float>(rec.localPosition.z));
             DeckSave::Identity lateParent;
-            if(g_roomLoad.pendingLight(rec.identity,lateParent) && !RestoreLateLight(host,inv,snap,rec,lateParent))
+            Building* restored=NULL;
+            if(g_roomLoad.pendingLight(rec.identity,lateParent) && !RestoreLateLight(host,inv,snap,rec,lateParent,restored))
             {
                 MarkZoneUnloadedIfNotReady(rec,expected,&lateParent,outZoneUnloaded);
                 ++outPending;
@@ -9572,7 +9602,7 @@ namespace
                 continue;
             }
             const hand savedH=SavedHandle(rec.identity);
-            Building* hint=savedH.getBuilding();
+            Building* hint=restored?restored:savedH.getBuilding();
             if(SavedChildMatches(hint,host,inv,rec))
             {
                 RepairVehicleGrid(hint);
@@ -11064,7 +11094,7 @@ namespace
         g_window = gui->createWidget<MyGUI::Window>("Kenshi_WindowCX",
             view.width - width - 20, 20, width, height, MyGUI::Align::Default,
             "Window", "FloatingBaseMovementLabWindow");
-        g_window->setCaption(MyGUI::UString(L"悬浮基地 · 移动控制 0.0.46.190"));
+        g_window->setCaption(MyGUI::UString(L"悬浮基地 · 移动控制 0.0.46.195"));
         g_window->setMinSize(width, height);
         g_window->setMaxSize(width, height);
         MyGUI::Widget* client = g_window->getClientWidget();
@@ -11111,7 +11141,7 @@ namespace
         const int auditHeight=view.height>700?600:view.height-40;
         g_auditWindow=gui->createWidget<MyGUI::Window>("Kenshi_WindowCX",20,20,auditWidth,auditHeight,
             MyGUI::Align::Default,"Window","FloatingBasePassengerAuditWindow");
-        g_auditWindow->setCaption(MyGUI::UString(L"乘员检查 · 0.0.46.190"));
+        g_auditWindow->setCaption(MyGUI::UString(L"乘员检查 · 0.0.46.195"));
         g_auditWindow->setMinSize(auditWidth,auditHeight); g_auditWindow->setMaxSize(auditWidth,auditHeight);
         MyGUI::Widget* auditClient=g_auditWindow->getClientWidget();
         MyGUI::EditBox* auditBody=auditClient->createWidgetReal<MyGUI::EditBox>("Kenshi_WordWrapEmpty",
@@ -11907,7 +11937,7 @@ __declspec(dllexport) void startPlugin()
     RotateLogIfLarge();
     NativePlatformMotion::ReadableCallback()=DeckCaptureSpan;
     NativeDeckCharacter::releaseMotionScratch=ReleaseDeckMotionScratch;
-    Record("FloatingBaseMovementLab 0.0.46.190 loaded; shared multiplayer deck navigation, unlimited automatic membership and empty deck; XYZ live translation with atomic group rollback and native locomotion; native preflight required.");
+    Record("FloatingBaseMovementLab 0.0.46.195 loaded; shared multiplayer deck navigation, unlimited automatic membership and empty deck; XYZ live translation with atomic group rollback and native locomotion; native preflight required.");
     const intptr_t titleAddress = ResolveGameMethod(&TitleScreen::_CONSTRUCTOR, "TitleScreen constructor");
     const intptr_t resetAddress = ResolveGameMethod(&PlayerInterface::clearAndReset, "PlayerInterface reset");
     const intptr_t createAddress = ResolveGameMethod(&Building::_NV_createPhysical, "Building createPhysical");

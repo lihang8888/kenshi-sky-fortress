@@ -1,11 +1,56 @@
 ﻿// SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include "MovementControls.h"
+#include "DeckCharacterPolicy.h"
 #include <algorithm>
 #include <vector>
 
 namespace DeckWork
 {
+    // Condition 90 only. The game's door, distance, inventory and actual
+    // route checks still run even if this policy accepts the two faces.
+    inline bool stationHit(const MovementControls::Vector& position,const MovementControls::Vector& hit)
+    {
+        const MovementControls::Vector d=position-hit;
+        return d.finite() && fabs(d.y)<=4.0 && d.x*d.x+d.z*d.z<=144.0;
+    }
+    // Match the normal work route's 36-unit horizontal search limit, but
+    // never use its vertical expansion to authorize a different floor.
+    inline bool onStationFloor(const MovementControls::Vector& origin,const MovementControls::Vector& point)
+    {
+        const MovementControls::Vector d=point-origin;
+        return d.finite() && fabs(d.y)<=4.0 && d.x*d.x+d.z*d.z<=1296.0;
+    }
+    inline bool workFaces(const std::vector<int>& parts,int section,unsigned int feet,unsigned int station)
+    {
+        return !parts.empty() && section>=0 && section<1023 &&
+            int(feet>>22)==section && int(station>>22)==section &&
+            DeckCharacterPolicy::FaceKeysConnected(parts,feet,station);
+    }
+    template<class Key> struct Assignments
+    {
+        enum { LIMIT=128, PICKS=8 };
+        std::vector<Key> stations;
+        Key selected[PICKS];
+        unsigned int picks;
+        bool mixed;
+        Assignments():picks(0),mixed(false) {}
+        static bool has(const std::vector<Key>& keys,const Key& id)
+        { return std::find(keys.begin(),keys.end(),id)!=keys.end(); }
+        void pick(const Key& id)
+        {
+            if(picks<PICKS && std::find(selected,selected+picks,id)==selected+picks) selected[picks++]=id;
+        }
+        bool related(const Key& target,bool executing,const Key& main) const
+        {
+            if(stations.empty()) return false;
+            if(has(stations,target)) return true;
+            // A planner can consider supplies for several jobs at once.
+            // With an off-ship job, a pick alone cannot prove its origin.
+            if(executing) return has(stations,main);
+            return (!mixed || has(stations,main)) && std::find(selected,selected+picks,target)!=selected+picks;
+        }
+    };
     enum Trigger { ATTACH, START, STOP };
     enum Step { WAIT, REVIEW, OBSERVE };
     struct Cycle

@@ -48,6 +48,113 @@ struct Surface
         out=center;return key;
     }
 };
+static StationSource projectFirst(const Station& station,Surface& deck,const std::vector<int>& comps,unsigned int& key)
+{
+    Approaches found;
+    station.project(deck,comps,WorkAreas(1,0),found);
+    const Approach* first=found.find(0);
+    key=first?first->face:~0U;
+    return first?first->source:MISSING_FACE;
+}
+static void exerciseStation()
+{
+    std::vector<int> comps(4,0);comps[3]=1;
+    unsigned int key=0;
+    Surface deck;
+    const Vector p(-80835.3,1879,-36904.4);
+    deck.center=p+Vector(24,0,0);
+    Station tank(p,p);
+    check(projectFirst(tank,deck,comps,key)==SAME_FLOOR && key==face(1),"tank occludes center");
+    tank.marker=deck.center;
+    check(projectFirst(tank,deck,comps,key)==POSITION_MARKER && key==face(1),"marker on rim");
+    tank.nodes.push_back(p+Vector(23,0,0));
+    check(projectFirst(tank,deck,comps,key)==USAGE_POINT,"prefer actual approach");
+    tank.nodes[0]=p+Vector(23,50,0);
+    deck.center=p+Vector(0,50,0);
+    tank.marker=Vector(std::numeric_limits<double>::quiet_NaN(),0,0);
+    check(projectFirst(tank,deck,comps,key)==MISSING_FACE,"wrong floor and invalid marker");
+    deck.center=p;
+    check(projectFirst(tank,deck,comps,key)==BUILDING_ORIGIN,"existing direct projection");
+    deck.center=p+Vector(30,0,30);
+    check(projectFirst(tank,deck,comps,key)==MISSING_FACE,"outside circular radius");
+    deck.center=p+Vector(0,5,0);
+    check(projectFirst(tank,deck,comps,key)==MISSING_FACE,"vertical limit");
+    deck.center=p;deck.key=1;
+    check(projectFirst(tank,deck,comps,key)==MISSING_FACE,"foreign section");
+    deck.key=face(1);
+    check(projectFirst(tank,deck,std::vector<int>(),key)==MISSING_FACE,"no topology");
+    for(int i=0;i<64;++i)
+    {
+        const double a=i*0.098174770424681;
+        deck.center=p+Vector(31*cos(a),1.6,31*sin(a));
+        Station rack(p,p);
+        check(projectFirst(rack,deck,comps,key)==SAME_FLOOR,"storage rack approach");
+        rack.nodes.push_back(deck.center);
+        check(projectFirst(rack,deck,comps,key)==USAGE_POINT,"storage rack verified node");
+    }
+}
+struct Islands
+{
+    Vector primary,secondary;
+    int runtimeIndex() const { return 3; }
+    unsigned int closest(const Vector& q,Vector& hit,const Vector& box)
+    {
+        unsigned int result=~0U;
+        double best=1e30;
+        for(int i=0;i<2;++i)
+        {
+            const Vector p=i?secondary:primary;
+            const Vector d=q-p;
+            if(fabs(d.x)>box.x || fabs(d.y)>box.y || fabs(d.z)>box.z || d.dot(d)>=best) continue;
+            best=d.dot(d);hit=p;result=face(i?1600:16);
+        }
+        return result;
+    }
+};
+static void exerciseStationChanges()
+{
+    // Replay the reported component sizes with synthetic facility poses.
+    std::vector<int> parts(1782,1);
+    std::fill(parts.begin(),parts.begin()+1503,0);
+    const Vector p(-80835,1879,-36904);
+    WorkAreas areas;
+    addArea(areas,0);addArea(areas,0);addArea(areas,-1);
+    check(areas.size()==1,"deduplicate areas");
+    Approaches found;
+    Islands deck;
+    deck.secondary=p+Vector(1,0,0);
+    Station rack(p,p);
+    for(int n=0;n<64;++n)
+    {
+        const double a=n*0.098174770424681;
+        deck.primary=p+Vector(20*cos(a),1.5,20*sin(a));
+        rack.project(deck,parts,areas,found);
+        check(found.find(0) && found.find(0)->source==SAME_FLOOR &&
+            found.find(0)->face==face(16),"nearer foreign island does not hide primary approach");
+        check(found.find(1) && found.find(1)->face==face(1600),"nearest approach retained separately");
+    }
+    rack.nodes.push_back(deck.primary);
+    rack.project(deck,parts,areas,found);
+    check(found.find(0) && !found.find(1),"skip unneeded expansion");
+    addArea(areas,1);
+    check(!found.covers(areas),"new crew area requests projection");
+    rack.nodes.push_back(deck.secondary);
+    rack.project(deck,parts,areas,found);
+    check(found.covers(areas) && found.find(0)->source==USAGE_POINT &&
+        found.find(1)->source==USAGE_POINT,"different nodes on different islands");
+    deck.primary=p+Vector(0,50,0);
+    rack.project(deck,parts,areas,found);
+    check(!found.find(0) && found.find(1),"cannot use another island or wrong floor");
+    rack.origin=p+Vector(100,0,0);
+    rack.project(deck,parts,areas,found);
+    check(found.points.empty(),"moved station cannot retain old faces");
+    deck.primary=rack.origin+Vector(15,0,0);
+    rack.project(deck,parts,areas,found);
+    check(found.find(0) && !found.find(1),"new layout acquires fresh approach");
+    parts[16]=2;
+    rack.project(deck,parts,areas,found);
+    check(!found.find(0) && found.find(2),"rebake reassigns face components");
+}
 static void exerciseBounds()
 {
     IndependentDeck::Mesh geometry;
@@ -80,6 +187,8 @@ int main()
     try
     {
         exerciseBounds();
+        exerciseStation();
+        exerciseStationChanges();
         std::vector<int> comps(4,1);comps[3]=2;
         Surface s;
         Cache cache;

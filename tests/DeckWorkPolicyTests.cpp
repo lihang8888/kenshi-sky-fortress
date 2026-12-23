@@ -11,6 +11,37 @@ static void check(bool cond,const char* reason)
 }
 int main()
 {
+    {
+        std::vector<int> parts(4,0);parts[2]=1;parts[3]=-1;
+        const unsigned int face=7U<<22;
+        check(workFaces(parts,7,face,face+1),"private work station");
+        check(!workFaces(parts,7,face,face+2) && !workFaces(parts,7,face+3,face+3),"separate or unknown island");
+        check(!workFaces(parts,7,face,face+4) && !workFaces(parts,7,face,~0U),"invalid station");
+        check(!workFaces(parts,7,0,face) && !workFaces(parts,7,face,0) && !workFaces(parts,8,face,face),"foreign section");
+        check(!workFaces(std::vector<int>(),7,face,face) && !workFaces(parts,1023,0xFFC00000U,0xFFC00001U),"no topology");
+        const Vector station(-80819.4,1929.34,-36868.1);
+        check(stationHit(station,station+Vector(6,-.14,2)),"near work surface");
+        check(!stationHit(station,station+Vector(0,-50,0)) && !stationHit(station,station+Vector(10,0,10)) &&
+            !stationHit(station,Vector(0,std::numeric_limits<double>::quiet_NaN(),0)),"wrong floor, distance or NaN");
+        typedef std::pair<unsigned int,unsigned int> Key;
+        const Key stove(207,1),other(207,2),water(1008,2);
+        Assignments<Key> jobs;
+        jobs.pick(water);
+        check(!jobs.related(water,false,stove),"no automatic station");
+        jobs.stations.push_back(stove);
+        check(jobs.related(stove,false,other) && !jobs.related(other,false,stove),"exact station identity");
+        check(jobs.related(water,false,other) && !jobs.related(water,true,other) &&
+            jobs.related(water,true,stove),"selection and execution scopes");
+        jobs.mixed=true;
+        check(jobs.related(stove,false,other) && !jobs.related(other,false,stove),"mixed exact ship station");
+        check(!jobs.related(water,false,other) && jobs.related(water,false,stove) &&
+            !jobs.related(water,true,other) && jobs.related(water,true,stove),"mixed supply needs ship goal");
+        jobs.mixed=false;
+        for(unsigned int n=0;n<24;++n) { jobs.pick(water);jobs.pick(Key(n,1)); }
+        check(jobs.picks==8 && jobs.related(Key(6,1),false,other) && !jobs.related(Key(7,1),false,other),"selection bound");
+        Assignments<Key> later;later.stations.push_back(stove);
+        check(!later.related(water,false,stove),"selections expire after chooseGoal");
+    }
     Cycle tick;
     for(int i=0;i<700;++i) check(tick.tick(i==0,false,true,true,.1)==WAIT,"paused");
     for(int i=0;i<30;++i) check(tick.tick(false,false,false,false,.25)==WAIT,"busy");

@@ -8,7 +8,8 @@
 
 与只能静态停泊的建筑不同，本项目内建**独立甲板寻路网**与**实时运动同步系统**：飞艇在平移、升降、转向、停泊或跨区块巡航时，船上的房屋、工作台、床铺、储物箱、炮台与探照灯都会严格随船体同步；全体船员可正常行走、上下双层楼梯、生产、休息、射击地面目标与上下舷梯，并且**无需额外指定驾驶员**。
 
-- **最新版本**：[**v0.0.46.189**](https://github.com/lihang8888/kenshi-sky-fortress/releases/tag/v0.0.46.189)
+- [Steam 创意工坊 0.0.46.195](https://steamcommunity.com/sharedfiles/filedetails/?id=3861495070) · [更新说明和已知问题](release/steam/CHANGELOG_0.0.46.195_ZH.txt)
+- **GitHub 历史发行包** [**v0.0.46.189**](https://github.com/lihang8888/kenshi-sky-fortress/releases/tag/v0.0.46.189)
 - **直接下载整合包**：[FloatingBaseMovementLab-0.0.46.189.zip](https://github.com/lihang8888/kenshi-sky-fortress/releases/download/v0.0.46.189/FloatingBaseMovementLab-0.0.46.189.zip)
 
 ---

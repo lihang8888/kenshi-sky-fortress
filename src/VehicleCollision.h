@@ -133,7 +133,7 @@ namespace VehicleCollision
     }
     inline double OverlapLen(double a0,double a1,double b0,double b1)
     { return (std::max)(0.0,(std::min)(a1,b1)-(std::max)(a0,b0)); }
-    inline bool SeparatesFromObstacle(const Box& before,const Box& after,const Box& obstacle,bool rising)
+    inline bool SeparatesHorizontally(const Box& before,const Box& after,const Box& obstacle)
     {
         Vector bMin,bMax,aMin,aMax;
         WorldAABB(before,bMin,bMax);
@@ -146,8 +146,6 @@ namespace VehicleCollision
         const double ox1=OverlapLen(aMin.x,aMax.x,oMin.x,oMax.x);
         const double oy1=OverlapLen(aMin.y,aMax.y,oMin.y,oMax.y);
         const double oz1=OverlapLen(aMin.z,aMax.z,oMin.z,oMax.z);
-        if(rising)
-            return before.center.y>obstacle.center.y && oy1<oy0-1e-6 && ox1<=ox0+1e-6 && oz1<=oz0+1e-6;
         const double area0=ox0*oz0,area1=ox1*oz1;
         const double dx=after.center.x-before.center.x,dz=after.center.z-before.center.z;
         const double outX=before.center.x-obstacle.center.x,outZ=before.center.z-obstacle.center.z;
@@ -155,8 +153,63 @@ namespace VehicleCollision
     }
     inline bool RisingOnly(const Vector& delta,double yaw)
     { return delta.finite() && delta.y>0 && fabs(delta.x)+fabs(delta.z)<1e-9 && fabs(yaw)<1e-12; }
+    // At the start of a descent the previous velocity can still be zero.
+    // Reserve clearance beyond this step even at low speed, never below
+    // the requested target. A fresh hard query still guards every slice.
+    inline Vector DescentForecast(const Vector& braking,const Vector& delta,double yaw,double remaining)
+    {
+        if(!RisingOnly(delta*-1,yaw) || !_finite(remaining) || remaining<=0 ||
+            fabs(braking.x)+fabs(braking.z)>1e-9) return braking;
+        const double depth=(std::max)(-braking.y,-delta.y)+24.0;
+        return Vector(0,-(std::min)(depth,remaining),0);
+    }
     inline Box UpperHalf(const Box& b)
     { Box out=b;out.center.y+=b.half.y*0.5;out.half.y*=0.5;return out; }
+    // For a translating OBB the only newly occupied volume enters through
+    // its leading faces. Test the entire swept face (also for the original
+    // shape, which may include disjoint surfaces) with a small inward pad.
+    template<class Query> bool ClearLeadingFace(const Box& box,const Vector& delta,
+        unsigned int dim,unsigned int candidate,Query& query)
+    {
+        const double c=cos(box.yaw),s=sin(box.yaw);
+        const Vector axis=dim==0?Vector(c,0,-s):(dim==1?Vector(0,1,0):Vector(s,0,c));
+        const double travel=axis.dot(delta);
+        if(travel==0) return true;
+        Box face=box;
+        const double half=dim==0?box.half.x:(dim==1?box.half.y:box.half.z);
+        const double pad=(std::min)(half,0.05);
+        face.center=box.center+axis*((travel>0?1:-1)*(half-pad));
+        if(dim==1) face.half.y=pad;
+        else if(dim==0) face.half.x=pad;
+        else face.half.z=pad;
+        const Box span=Swept(face,delta,0,0);
+        return Valid(span) && !query.overlap(candidate,span) && !query.incomplete();
+    }
+    template<class Query> bool LeavingContact(const Box& box,const Vector& delta,
+        unsigned int candidate,Query& query)
+    {
+        Box obstacle;
+        if(!query.bounds(candidate,obstacle) || query.incomplete()) return false;
+        if(RisingOnly(delta,0))
+        {
+            // The upper half may already contain a ledge. Check the new
+            // volume all the way out of its bounds, not just the end pose.
+            const double top=box.center.y+box.half.y;
+            const double clearance=obstacle.center.y+obstacle.half.y-top+SKIN;
+            if(box.center.y<=obstacle.center.y || clearance>480.0) return false;
+            return ClearLeadingFace(box,Vector(0,(std::max)(delta.y,clearance),0),
+                1,candidate,query);
+        }
+        if(delta.y!=0) return false;
+        const double length=sqrt(delta.dot(delta));
+        if(length<=0) return false;
+        // Evaluate the initial direction even for a long forecast. A far
+        // endpoint on the other side of a wall is not evidence of retreat.
+        Box step=box;step.center=box.center+delta*(length>1?1/length:1);
+        if(!SeparatesHorizontally(box,step,obstacle)) return false;
+        return ClearLeadingFace(box,delta,0,candidate,query) &&
+               ClearLeadingFace(box,delta,2,candidate,query);
+    }
     struct Detail
     {
         bool blocked,incomplete;unsigned int tests,released,part,candidate;
@@ -172,6 +225,7 @@ namespace VehicleCollision
         if(!parts || !count || count>PART_LIMIT || candidates>=HIT_MAX_LIMIT || !delta.finite() || !_finite(yaw))
         { out.incomplete=true;return out; }
         const bool rising=RisingOnly(delta,yaw);
+        const bool cast=forecast && !RisingOnly(delta*-1,yaw);
         for(unsigned int i=0;i<count;++i)
         {
             const Box box=Protected(parts[i]);if(!Valid(box)) { out.incomplete=true;return out; }
@@ -191,42 +245,29 @@ namespace VehicleCollision
                     if(query.incomplete()) { out.incomplete=true;out.tests=query.tests();return out; }
                     ++out.released;continue;
                 }
-                const bool hit=forecast?query.sweep(j,box,delta):query.overlap(j,Swept(box,delta,radius,yaw));
+                // A vertical translation sweeps exactly one taller box. This also
+                // detects thin surfaces missed by a native downward cast.
+                const bool hit=cast?
+                    query.sweep(j,box,delta):query.overlap(j,Swept(box,delta,radius,yaw));
                 if(query.incomplete()) { out.incomplete=true;out.tests=query.tests();return out; }
                 if(!hit) continue;
-                // Existing lower-half contact may leave vertically only when
-                // the ENTIRE upper-half swept path is clear. Also allow a local
-                // step that completely clears an already-touching obstacle.
                 bool release=false;
-                const bool alreadyTouching=query.overlap(j,box);
-                if(query.incomplete()) { out.incomplete=true;out.tests=query.tests();return out; }
-                if(alreadyTouching)
+                if(query.overlap(j,box) && !query.incomplete())
                 {
-                    const Box moved=RigidOBB(box,pivot,pivot+delta,yaw);
-                    if(rising)
+                    if(yaw==0 && delta.dot(delta)==0) release=true;
+                    else if(rising)
                     {
-                        // Confirmed upright native terrain is a monotone height
-                        // field: pure ascent cannot deepen an existing contact.
-                        const Box upper=UpperHalf(box);
-                        release=!(forecast?query.sweep(j,upper,delta):query.overlap(j,Swept(upper,delta,0,0)));
-                        if(!release && !forecast && !query.incomplete())
-                        {
-                            Box obs;
-                            if(query.bounds(j,obs) && !query.incomplete() &&
-                                SeparatesFromObstacle(box,moved,obs,true) && !query.overlap(j,UpperHalf(moved)))
-                                release=true;
-                        }
+                        release=!query.overlap(j,Swept(UpperHalf(box),delta,0,0));
+                        if(!release && !query.incomplete()) release=LeavingContact(box,delta,j,query);
                     }
-                    if(!release && !forecast && !query.incomplete() && delta.dot(delta)<=4.0 && fabs(yaw)<=0.05)
+                    else if(yaw==0 && delta.y==0) release=LeavingContact(box,delta,j,query);
+                    else if(!forecast && yaw!=0 && fabs(yaw)<=0.05 && delta.dot(delta)<=4.0)
                     {
-                        release=!query.overlap(j,moved);
-                        if(!release && !query.incomplete())
-                        {
-                            Box obs;
-                            if(query.bounds(j,obs) && !query.incomplete() &&
-                                SeparatesFromObstacle(box,moved,obs,false))
-                                release=true;
-                        }
+                        // Keep the existing short-arc unwinding rule separate.
+                        const Box moved=RigidOBB(box,pivot,pivot+delta,yaw);
+                        Box obs;
+                        release=!query.overlap(j,moved) || (!query.incomplete() &&
+                            query.bounds(j,obs) && SeparatesHorizontally(box,moved,obs));
                     }
                 }
                 if(query.incomplete()) { out.incomplete=true;out.tests=query.tests();return out; }

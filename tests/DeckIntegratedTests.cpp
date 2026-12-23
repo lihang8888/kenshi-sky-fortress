@@ -114,11 +114,16 @@ static void hull()
     }
     const std::vector<Box>& grouped=extras.project(live,9,p,0);
     check(grouped.size()==17,"unbounded attachment checks");
+    const std::vector<Box>& detailed=extras.narrow(live,p,0);
+    check(detailed.size()==PART_LIMIT,"dense refinement budget");
     for(int i=0;i<1024;++i) {
         Box want;want.center=p+Vector(510+i%31,40,i/31);want.half=Vector(1,1,1);
         bool ok=false;
         for(size_t j=1;j<grouped.size();++j) ok|=DeckFixtureHull::covered(grouped[j],want);
         check(ok,"omitted clustered attachment");
+        ok=false;
+        for(size_t j=1;j<detailed.size();++j) ok|=DeckFixtureHull::covered(detailed[j],want);
+        check(ok,"dense fallback omitted attachment");
     }
     std::puts("PASS external clearance: 4096 poses, 1024 attachments, generation, gaps and limits");
 }

@@ -1,5 +1,6 @@
 ﻿// SPDX-License-Identifier: GPL-3.0-or-later
 #include "VehicleCollision.h"
+#include "DeckFixtureHull.h"
 #include <cstdio>
 #include <stdexcept>
 #include <vector>
@@ -48,10 +49,80 @@ struct BoundedOracle
         return Intersects(s,obstacles[i]);
     }
 };
+// A single native candidate may contain a separate roof or second wall.
+struct Composite : Oracle
+{
+    Box boundsBox;
+    bool bounds(unsigned int,Box& b) const { b=boundsBox;return true; }
+    bool overlap(unsigned int,const Box& b)
+    {
+        for(unsigned int i=0;i<obstacles.size();++i) if(Oracle::overlap(i,b)) return true;
+        return false;
+    }
+    bool sweep(unsigned int i,const Box& b,const Vector& d) { return overlap(i,Swept(b,d,0,0)); }
+};
+static void contactRegression()
+{
+    // 00:30:16-38. Use the observed obstacle bounds and step sizes.
+    // The ledge, overhang and attachment shapes are synthetic.
+    const Vector p(-81683.8,1948.26,-31846.1);
+    const Box obstacle=Make(-81943.2,1470.23,-31008.6,173.297,478.543,190.549);
+    Box part=Make(-81854.9,1895.36,-31139.4,99.343,6.23311,86.2189);
+    Composite mesh;mesh.boundsBox=obstacle;
+    mesh.obstacles.push_back(Make(-81860,1894,-31120,12,6,9));
+    const double dy[]={1.30908,.515869,.456665,.452515,.789307,.412964,160};
+    for(int i=0;i<7;++i)
+        for(int forecast=0;forecast<2;++forecast)
+            Check(Refine(&part,1,p,Vector(0,dy[i],0),0,1,forecast!=0,mesh).clear(),"upward exit with a free leading face failed");
+    Check(Refine(&part,1,p,Vector(),0,1,false,mesh).clear(),"zero step reblocked an existing contact");
+    Check(!Refine(&part,1,p,Vector(0,-.4,0),0,1,false,mesh).clear(),"downward penetration");
+    mesh.obstacles.push_back(Make(-81860,1912,-31120,12,1,9));
+    Check(!Refine(&part,1,p,Vector(0,.4,0),0,1,false,mesh).clear(),"overhang in the same mesh was missed");
+    Check(!Refine(&part,1,p,Vector(0,160,0),0,1,true,mesh).clear(),"long ascent skipped a roof");
+    Oracle solid;solid.obstacles.push_back(obstacle);
+    Check(!Refine(&part,1,p,Vector(0,160,0),0,1,false,solid).clear(),"buried leading face escaped through solid");
+    Box side=Make(0,10,0,10,5,10);
+    Composite wall;wall.boundsBox=Make(10,10,0,16,5,5);
+    wall.obstacles.push_back(Make(12,10,0,4,5,5));
+    for(int f=0;f<2;++f)
+    {
+        Check(Refine(&side,1,Vector(),Vector(-30,0,0),0,1,f!=0,wall).clear(),"separating cast brakes at t=0");
+        Check(!Refine(&side,1,Vector(),Vector(50,0,0),0,1,f!=0,wall).clear(),"through-wall exit");
+    }
+    // A small lip on the leading side belongs to the existing candidate.
+    // Its full bounds still shrink against the moving box.
+    wall.boundsBox=Make(6,10,0,16.5,5,5);
+    wall.obstacles.push_back(Make(-10.425,10,0,.05,5,5));
+    Check(!Refine(&side,1,Vector(),Vector(-30,0,0),0,1,true,wall).clear(),"second wall in same shape ignored");
+    Oracle budget;budget.obstacles.push_back(Make(12,10,0,4,5,5));budget.calls=NARROW_LIMIT-2;
+    Check(Refine(&side,1,Vector(),Vector(-1,0,0),0,1,false,budget).incomplete,"budget exhaustion permitted retreat");
+    Oracle pair;pair.obstacles=budget.obstacles;pair.obstacles.push_back(Make(-25,10,0,1,5,5));
+    Check(Refine(&side,1,Vector(),Vector(-30,0,0),0,2,true,pair).candidate==1,"second candidate during retreat");
+    // More fixtures than broad clusters. A downward sweep between them
+    // must clear even when a cluster covers the gap.
+    DeckFixtureHull::Hull h;std::vector<Box> live(1,Make(0,0,0,2,2,2));
+    for(int i=0;i<32;++i) {
+        Vector c(50+i*10,10,0);
+        Check(h.add(c-Vector(1,1,1),c+Vector(1,1,1),Vector(),i+100,42),"fixture capture");
+    }
+    const std::vector<Box>& coarse=h.project(live,1,Vector(),0);
+    const std::vector<Box>& fine=h.narrow(live,Vector(),0);
+    Check(coarse.size()==17 && fine.size()==33,"lost fine fixture");
+    const Vector down=DescentForecast(Vector(),Vector(0,-.5,0),0,100);
+    Check(down.y==-24.5 && DescentForecast(Vector(0,-160,0),Vector(0,-5,0),0,10).y==-10,"descent lead or target clamp");
+    Oracle gap;gap.obstacles.push_back(Make(55,0,0,1,1,1));
+    Check(Refine(&coarse[0],17,Vector(),down,0,1,true,gap).blocked,"gap setup");
+    Check(Refine(&fine[0],33,Vector(),down,0,1,true,gap).clear(),"empty gap caused false brake");
+    gap.obstacles[0].center.x=50;
+    Detail hit=Refine(&fine[0],33,Vector(),down,0,1,true,gap);
+    Check(hit.blocked && hit.part>0 && h.individual[hit.part-1].index==100,"real attachment or owner lost");
+    h.reset();Check(h.individual.empty() && h.precise.empty(),"stale fixture cache");
+}
 int main()
 {
     try
     {
+        contactRegression();
         Box parts[3]={Make(-20,100,0,2,100,2),Make(20,100,0,2,100,2),Make(0,202,0,25,2,10)};
         Oracle gap;gap.obstacles.push_back(Make(0,60,0,5,5,5));
         Check(Refine(parts,3,Vector(),Vector(0,0.00333405,0),0,1,false,gap).clear(),"empty space between long lagoon legs blocks takeoff");

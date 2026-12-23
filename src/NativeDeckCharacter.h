@@ -44,14 +44,14 @@ namespace NativeDeckCharacter
         NavMesh* proxy;
         CRITICAL_SECTION mutex;
         LARGE_INTEGER frequency;
-        bool constructed;
+        bool constructed,workLayoutVerified;
         unsigned __int64 childFingerprint;
         unsigned long long navChildFingerprint;
         std::vector<int> faceComponents;
         DeckWorkRoute::Bounds workBounds;
         int primaryComponent;
         SharedDeck(intptr_t base,void* mesh,const Vector& origin)
-            : api(base),deck(api),proxy(reinterpret_cast<NavMesh*>(proxyStorage.data)),constructed(false),childFingerprint(0),navChildFingerprint(0),primaryComponent(-1)
+            : api(base),deck(api),proxy(reinterpret_cast<NavMesh*>(proxyStorage.data)),constructed(false),workLayoutVerified(false),childFingerprint(0),navChildFingerprint(0),primaryComponent(-1)
         {
             InitializeCriticalSection(&mutex);
             QueryPerformanceFrequency(&frequency);
@@ -82,6 +82,36 @@ namespace NativeDeckCharacter
         }
     private: SharedDeck(const SharedDeck&); SharedDeck& operator=(const SharedDeck&);
     };
+    // One lifetime per private deck attachment. AI workers only update
+    // counters. The game thread samples them together with the route totals.
+    struct WorkTrace
+    {
+        volatile LONG choices,goals,sources,found,stores,selected,walks,walkDenied,
+            walls,wallDenied,execution,executionDenied,lastWalkTarget,lastGoalTarget,
+            wallLocal,lastWallLocal,wallNoLayout,wallJobs,wallUnrelated,wallDisconnected,wallErrors,
+            wallNoFace,wallBadFeet,wallSplit,wallMixedLocal,wallSameFloor,wallOutside,wallMixedUnknown,
+            lastWallTarget,lastWallFeet,lastWallFace,lastWallUnrelated;
+        WorkTrace():choices(0),goals(0),sources(0),found(0),stores(0),selected(0),
+            walks(0),walkDenied(0),walls(0),wallDenied(0),execution(0),executionDenied(0),
+            lastWalkTarget(0),lastGoalTarget(0),wallLocal(0),lastWallLocal(0),wallNoLayout(0),wallJobs(0),
+            wallUnrelated(0),wallDisconnected(0),wallErrors(0),wallNoFace(0),wallBadFeet(0),wallSplit(0),
+            wallMixedLocal(0),wallSameFloor(0),wallOutside(0),wallMixedUnknown(0),
+            lastWallTarget(0),lastWallFeet(-1),lastWallFace(-1),lastWallUnrelated(0) {}
+        void append(std::ostringstream& ev) const
+        {
+            ev<<" choices="<<choices<<" goals="<<goals<<" lastGoalTarget="<<lastGoalTarget
+              <<" sources="<<sources<<" found="<<found<<" stores="<<stores<<" selected="<<selected
+              <<" walkChecks="<<walks<<" walkDenied="<<walkDenied<<" lastWalkTarget="<<lastWalkTarget
+              <<" wallChecks="<<walls<<" wallDenied="<<wallDenied
+              <<" wallLocal="<<wallLocal<<" lastWallLocal="<<lastWallLocal<<" wallNoLayout="<<wallNoLayout<<" wallJobs="<<wallJobs
+              <<" wallUnrelated="<<wallUnrelated<<" wallDisconnected="<<wallDisconnected<<" wallErrors="<<wallErrors
+              <<" wallNoFace="<<wallNoFace<<" wallBadFeet="<<wallBadFeet<<" wallSplit="<<wallSplit
+              <<" wallMixedLocal="<<wallMixedLocal<<" wallSameFloor="<<wallSameFloor
+              <<" wallOutside="<<wallOutside<<" wallMixedUnknown="<<wallMixedUnknown<<" lastWallTarget="<<lastWallTarget
+              <<" lastWallFeet="<<lastWallFeet<<" lastWallFace="<<lastWallFace<<" lastWallUnrelated="<<lastWallUnrelated
+              <<" execution="<<execution<<" executionDenied="<<executionDenied;
+        }
+    };
     struct Context
     {
         boost::shared_ptr<SharedDeck> shared;
@@ -96,6 +126,7 @@ namespace NativeDeckCharacter
         bool liveShiftVerified,liveRigidVerified,actorPoseVerified;
         DeckCharacterPolicy::InteriorGeometryEvidence interiorEvidence;
         DeckWorkRoute::Cache workRoute;
+        WorkTrace workTrace;
         void* interiorIdentity;
         Vector initialPlatformPosition,initialDeckOrigin;
         Ogre::Quaternion initialPlatformRotation;

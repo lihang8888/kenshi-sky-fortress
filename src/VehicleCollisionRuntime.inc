@@ -256,6 +256,13 @@
         Record(ev.str());return true;
     }
 
+    void DescribeFixture(std::ostringstream& event,const DeferredFlightPhysicsState& fixtures,size_t live,size_t part)
+    {
+        if(part<live || part-live>=fixtures.hull.individual.size()) return;
+        const DeckFixtureHull::Fixture& f=fixtures.hull.individual[part-live];
+        event<<" fixture="<<f.index<<':'<<f.serial<<" grouped="<<(f.serial==0 && f.index==0);
+    }
+
     bool CheckVehicleCollision(Building* b,const NativePlatformMotion::Snapshot& own,
         const Vector& delta,double radius,double yaw,const DeckCruise::Controller& previous)
     {
@@ -281,25 +288,26 @@
         DeferredFlightPhysicsState& fixtures=g_deferredFlight;
         if(!fixtures.current(b))
         { g_freeStepQueueBusy=true;return false; }
-        const std::vector<VehicleCollision::Box>& parts=fixtures.active?
-            fixtures.hull.project(live,NativeVehicleCollision::proxies.generation,PositionOf(b),
-                LocalHeading(b->getOrientation()*fixtures.capturedShipRot.Inverse())):live;
-        for(size_t i=0;i<parts.size();++i) VehicleCollision::IncludePart(raw,parts[i]);
+        const double angle=fixtures.active?LocalHeading(b->getOrientation()*fixtures.capturedShipRot.Inverse()):0;
+        const std::vector<VehicleCollision::Box>& clusters=fixtures.active?
+            fixtures.hull.project(live,NativeVehicleCollision::proxies.generation,PositionOf(b),angle):live;
+        for(size_t i=0;i<clusters.size();++i) VehicleCollision::IncludePart(raw,clusters[i]);
         const Vector offset=raw.center-PositionOf(b);
         const double rx=fabs(offset.x)+raw.half.x,rz=fabs(offset.z)+raw.half.z;
         radius=(std::max)(radius,sqrt(rx*rx+rz*rz));
         const VehicleCollision::Box box=VehicleCollision::Protected(raw);
         const VehicleCollision::Box swept=VehicleCollision::Swept(box,delta,radius+VehicleCollision::SKIN*1.4142135624,yaw);
-        if(g_collisionProxyGeneration!=NativeVehicleCollision::proxies.generation)
-        {
-            g_collisionProxyGeneration=NativeVehicleCollision::proxies.generation;
-            std::ostringstream event;event<<"VEHICLE_COLLISION_HULL components="<<parts.size()<<" exposed="<<(parts.size()-live.size())<<" geometryCached=1 localRigidOBB=1 halfXZ="<<parts[0].half.x<<','<<parts[0].half.z;Record(event.str());
-        }
         const DWORD now=GetTickCount();
         const bool forecastDue=VehicleCollision::ForecastDue(g_freeFlight.braking(),
             g_crewFrameId,g_collisionForecastFrame,now,g_collisionForecastStamp,g_gameMultiplier);
-        const Vector planned=forecastDue?LandingForecastMotion(b,VehicleCollision::BrakingMotion(velocity,
+        Vector planned=forecastDue?LandingForecastMotion(b,VehicleCollision::BrakingMotion(velocity,
             DeckCruise::EffectiveBraking(radius))):Vector();
+        const bool descending=g_altPhase==ALT_MOVING && VehicleCollision::RisingOnly(delta*-1,yaw) && g_altTarget<b->pos.y;
+        if(descending && forecastDue)
+            planned=VehicleCollision::DescentForecast(planned,delta,yaw,b->pos.y-g_altTarget);
+        if(forecastDue && g_altPhase==ALT_MOVING && g_altTarget>b->pos.y &&
+            VehicleCollision::RisingOnly(planned,0) && VehicleCollision::RisingOnly(delta,yaw))
+            planned.y=(std::min)(planned.y,g_altTarget-b->pos.y);
         VehicleCollision::Box united;
         bool share=planned.dot(planned)>0.01 && VehicleCollision::UnionForForecast(swept,
             VehicleCollision::Swept(box,planned,0,0),united) && CollisionEnvelopeLoaded(united);
@@ -312,6 +320,16 @@
             hardCandidates.shapes.clear();hardCandidates.count=0;share=false;
             hard=ProfileFlightOverlap(ou->physics,swept,own,&hardCandidates);
         }
+        // Only project detailed fixtures if there is a candidate or a forecast.
+        const bool needParts=hardCandidates.count!=0 || forecastDue;
+        const std::vector<VehicleCollision::Box>& parts=fixtures.active && needParts?
+            fixtures.hull.narrow(live,PositionOf(b),angle):live;
+        if(needParts && g_collisionProxyGeneration!=NativeVehicleCollision::proxies.generation)
+        {
+            g_collisionProxyGeneration=NativeVehicleCollision::proxies.generation;
+            std::ostringstream event;event<<"VEHICLE_COLLISION_HULL components="<<parts.size()<<" exposed="<<(parts.size()-live.size())
+                <<" clusters="<<(clusters.size()-live.size())<<" geometryCached=1 localRigidOBB=1 halfXZ="<<parts[0].half.x<<','<<parts[0].half.z;Record(event.str());
+        }
         NativeTerrainQuery::LandingQuery hardQuery(ou->physics,hardCandidates,LandingDescentPermit(b,delta,yaw),FlightTerrainPermit(b,delta,yaw));
         VehicleCollision::Detail detail;
         if(hard.incomplete) detail.incomplete=true;
@@ -320,7 +338,7 @@
         if(detail.released && detail.clear() && static_cast<DWORD>(GetTickCount()-g_collisionLiftStamp)>500)
         {
             g_collisionLiftStamp=GetTickCount();std::ostringstream event;
-            event<<"VEHICLE_COLLISION_LIFT_RELEASE contacts="<<detail.released<<" components="<<parts.size()<<" terrainOrUpperPathVerified=1 currentContactOnly=1";Record(event.str());
+            event<<"VEHICLE_COLLISION_LIFT_RELEASE contacts="<<detail.released<<" components="<<parts.size()<<" currentContactOnly=1 rising="<<VehicleCollision::RisingOnly(delta,yaw);Record(event.str());
         }
         ++g_collisionHardQueries;g_collisionShapes+=hard.examined;
         if(!detail.clear())
@@ -336,14 +354,23 @@
                 if(known) obstacleEvent<<" center=("<<obstacle.center.x<<','<<obstacle.center.y<<','<<obstacle.center.z<<") half=("<<obstacle.half.x<<','<<obstacle.half.y<<','<<obstacle.half.z<<')';
                 Record(obstacleEvent.str());
             }
+            // FinishFreeFlight releases both the hull and candidate storage.
+            std::ostringstream event;event<<"VEHICLE_COLLISION_STOP incomplete="<<detail.incomplete<<" hits="<<hard.examined
+                <<" self="<<hard.self<<" triggers="<<hard.triggers<<" delta=("<<delta.x<<','<<delta.y<<','<<delta.z
+                <<") yaw="<<yaw<<" components="<<parts.size()<<" narrowTests="<<detail.tests;
+            if(detail.blocked && detail.part<parts.size())
+            {
+                const VehicleCollision::Box& part=parts[detail.part];
+                event<<" blockedPart="<<detail.part<<" blockedYaw="<<part.yaw<<" blockedCenter=("<<part.center.x<<','<<part.center.y<<','<<part.center.z
+                    <<") blockedHalf=("<<part.half.x<<','<<part.half.y<<','<<part.half.z<<')';
+                DescribeFixture(event,fixtures,live.size(),detail.part);
+            }
+            event<<" preCommit=1 passengersRetained=1";Record(event.str());
             FinishFreeFlight(detail.incomplete?"collision query hit budget incomplete":"solid obstacle in swept hull envelope");
             g_canyonEscapeReverseUntil=GetTickCount()+15000UL;
             g_drivePointInput.block();g_collisionNotice=detail.incomplete?L"碰撞保护：查询不完整，已停航":(hitTerrain?L"贴地或前方地形阻挡：请先点击【升空】或升高后再航行":L"碰撞保护：船体或甲板上方有障碍，已停航");
             FreeFlightNotice(g_collisionNotice+L"；可重新发出倒退、升降或其他方向指令。");
-            std::ostringstream event;event<<"VEHICLE_COLLISION_STOP incomplete="<<detail.incomplete<<" hits="<<hard.examined
-                <<" self="<<hard.self<<" triggers="<<hard.triggers<<" delta=("<<delta.x<<','<<delta.y<<','<<delta.z
-                <<") yaw="<<yaw<<" components="<<parts.size()<<" blockedPart="<<detail.part<<" narrowTests="<<detail.tests<<" blockedYaw="<<parts[detail.part].yaw<<" blockedCenter=("<<parts[detail.part].center.x<<','<<parts[detail.part].center.y<<','<<parts[detail.part].center.z
-                <<") blockedHalf=("<<parts[detail.part].half.x<<','<<parts[detail.part].half.y<<','<<parts[detail.part].half.z<<") preCommit=1 passengersRetained=1";Record(event.str());return false;
+            return false;
         }
         // The entire lift was prechecked. The live hard guard above still
         // runs on every slice. Do not extrapolate past the vertical target.
@@ -357,7 +384,7 @@
             const int climb=ForecastVehicleClimb(b,own,previous,box,raw,parts,velocity,radius,yaw);
             if(climb==3) return false;
             if(climb) return true;
-            const Vector motion=LandingForecastMotion(b,VehicleCollision::BrakingMotion(velocity,DeckCruise::EffectiveBraking(radius)));
+            const Vector motion=planned;
             if(motion.dot(motion)>0.01)
             {
                 const Ogre::Vector3 check= b->pos+Ogre::Vector3(static_cast<float>(motion.x),static_cast<float>(motion.y),static_cast<float>(motion.z));
@@ -375,7 +402,7 @@
                     // Broad phase needs identities, not possibly undefined
                     // initial-contact sweep fractions. The swept volume is a
                     // superset; each candidate still receives per-part tests.
-                    const bool reuse=share && motion.x==planned.x && motion.y==planned.y && motion.z==planned.z;
+                    const bool reuse=share;
                     VehicleCollision::Hits ahead;
                     if(reuse) { ahead=hard;aheadCandidates=hardCandidates;++g_flightCosts.sharedForecasts; }
                     else ahead=ProfileFlightOverlap(ou->physics,VehicleCollision::Swept(box,motion,0,0),own,&aheadCandidates);
@@ -392,8 +419,17 @@
                         g_collisionNotice=forecast.incomplete?L"碰撞保护：前方查询不完整，正在刹车":L"碰撞保护：前方有障碍，正在刹车";
                         FreeFlightNotice(g_collisionNotice);
                         std::ostringstream event;event<<"VEHICLE_COLLISION_BRAKE hits="<<ahead.examined<<" self="<<ahead.self
-                            <<" incomplete="<<forecast.incomplete<<" components="<<parts.size()<<" blockedPart="<<forecast.part<<" narrowTests="<<forecast.tests<<" fraction="<<ahead.fraction<<" speed="<<DeckCruise::Length(velocity)
-                            <<" lookahead="<<DeckCruise::Length(motion);Record(event.str());
+                            <<" incomplete="<<forecast.incomplete<<" components="<<parts.size()<<" blockedPart="<<forecast.part<<" narrowTests="<<forecast.tests<<" speed="<<DeckCruise::Length(velocity)
+                            <<" lookahead="<<DeckCruise::Length(motion)<<" descending="<<descending;
+                        if(forecast.blocked && forecast.candidate<aheadCandidates.count && forecast.part<parts.size())
+                        {
+                            DescribeFixture(event,fixtures,live.size(),forecast.part);
+                            VehicleCollision::Box obs;
+                            if(aheadQuery.bounds(forecast.candidate,obs))
+                                event<<" type="<<aheadQuery.type(forecast.candidate)<<" group="<<aheadQuery.group(forecast.candidate)
+                                    <<" center=("<<obs.center.x<<','<<obs.center.y<<','<<obs.center.z<<") half=("<<obs.half.x<<','<<obs.half.y<<','<<obs.half.z<<')';
+                        }
+                        Record(event.str());
                     }
                 }
             }

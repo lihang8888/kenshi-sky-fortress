@@ -1,0 +1,32 @@
+Build your home on an airship and take the whole base with you.
+
+Turn an 80 by 96 metre deck into a village with houses, beds and workshops. Generate power, store water and fit turrets and searchlights along the hull.
+
+Pick a destination on the map and the ship will fly there on its own. Your crew can walk around, work and rest along the way. No dedicated pilot is needed.
+
+Before you play
+
+This mod is for the 64-bit Steam version of Kenshi 1.0.65. Install RE_Kenshi 0.3.5 manually first. Subscribing does not install it for you.
+https://www.nexusmods.com/kenshi/mods/847
+
+Subscribe, then enable FloatingBaseMovementLab.mod in the Mods tab of the Kenshi launcher.
+
+Your first flight
+
+1. Find a clear patch of ground. In the build menu, open 浮空载具 and select 巨型浮空基地. You can build it from the start with 10 Building Materials.
+2. Press G to take control. If airborne, click 降落 to land first. Once moored, click 放下舷梯 to lower the gangway. Press G to switch to squad mode and order your crew aboard.
+3. Once everyone is clear of the gangway, press G to return to flight mode and click 升空 to take off. The gangway retracts automatically.
+4. Right-click a destination on the map or in the world to fly there. Right-click a new spot to change course.
+5. Click 降落 to land. Once the ship is moored, lower the gangway and switch to squad mode to send your crew ashore.
+
+Two handy shortcuts
+
+G switches who gets your right-click orders. In 航行模式 you direct the ship. In 队伍模式 you direct your squad.
+Ctrl+G brings the camera back to the ship without moving your crew.
+
+Loading and importing saves
+
+Leave Reset Squad Positions off. When importing a save, enable Import Buildings and keep your squad and its positions. Run at normal speed until the ship, buildings and crew have loaded. Check that everything is there before saving to a new slot.
+
+Source code (GPL-3.0-or-later)
+https://github.com/lihang8888/kenshi-sky-fortress

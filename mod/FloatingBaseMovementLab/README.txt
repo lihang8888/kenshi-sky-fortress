@@ -1,4 +1,4 @@
-﻿FloatingBaseMovementLab (Sky Fortress / 浮空基地) 0.0.46.190
+﻿FloatingBaseMovementLab (Sky Fortress / 浮空基地) 0.0.46.195
 For Steam Kenshi 1.0.65 (64-bit) + RE_Kenshi 0.3.5
 
 ========================================================================

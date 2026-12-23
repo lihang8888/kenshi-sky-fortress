@@ -3,12 +3,31 @@ import re, json, argparse
 from pathlib import Path
 from collections import defaultdict
 
+COUNTERS = ('choices','goals','sources','found','stores','selected','walkChecks',
+            'walkDenied','wallChecks','wallDenied','execution','executionDenied',
+            'wallLocal','wallNoLayout','wallJobs','wallUnrelated','wallDisconnected','wallErrors',
+            'wallNoFace','wallBadFeet','wallSplit','wallMixedLocal','wallSameFloor','wallOutside','wallMixedUnknown',
+            'accepted','rejected')
+
+def changes(start, end):
+    # Older builds have no planner probes. Don't report missing data as zeros.
+    if not start or 'choices' not in start or 'choices' not in end:
+        return None
+    diff = {k:int(end[k])-int(start[k]) for k in COUNTERS
+            if start.get(k,'').isdigit() and end.get(k,'').isdigit()}
+    return diff if 'choices' in diff and min(diff.values()) >= 0 else None
+
 def trace(lines):
     reviews=defaultdict(list)
+    baseline={}
+    snapshots={}
+    attached={}
+    probes={}
     before={}
     events=[]
     open_event=None
-    for raw in lines:
+    rebake=None
+    for i,raw in enumerate(lines):
         tokens=raw.split(maxsplit=2)
         if len(tokens)<2:
             continue
@@ -17,23 +36,49 @@ def trace(lines):
         who=r.get('character')
         if kind=='FloatingBaseMovementLab' and ' loaded' in raw:
             events.clear()
+            probes.clear()
+        if kind=='DECK_WORK_TRACE':
+            probes=r
+        if kind in ('FloatingBaseMovementLab','DECK_LOAD_ENTER','DECK_GROUP_END','VEHICLE_STAIR_RETRACT'):
             reviews.clear();before={};open_event=None
-        if kind in ('DECK_LOAD_ENTER','DECK_GROUP_END','VEHICLE_STAIR_RETRACT'):
-            reviews.clear();before={};open_event=None
+            baseline.clear();snapshots.clear();attached.clear()
+            rebake=None
+        if kind=='VEHICLE_DECK_NAVMESH_REBAKED':
+            # Swapping the entire private mesh replaces every Context. Route
+            # totals survive but WorkTrace starts over, even without ATTACHED.
+            rebake=i
+            reviews.clear()
+            baseline.clear()
+            before.clear()
+        if kind=='DECK_CHARACTER_ATTACHED' and who:
+            baseline.pop(who,None)
+            reviews.pop(who,None)
+            attached[who]=i
         if kind=='DECK_CREW_WORK' and who:
+            # A crew member can become idle after successful paths. These
+            # counters are cumulative and must not disqualify that sample.
             idle=all(r.get(k)=='1' for k in ('enabled','assigned','planning')) and all(r.get(k)=='0' for k in
-                ('manual','moving','action','goal','protected','choosing','accepted','rejected','searches'))
+                ('manual','moving','action','goal','protected','choosing'))
             if idle:
                 reviews[who].append([t,r.get('phase'),r.get('decision')])
+                baseline.setdefault(who,r)
             else:
                 reviews.pop(who,None)
+                baseline.pop(who,None)
         if kind=='VEHICLE_STAIR_WORK' and r.get('phase')=='before_deploy' and who:
             if r.get('private')=='1' and r.get('task')=='none' and r.get('moving')=='0' and reviews.get(who):
-                before[who]={'samples':reviews[who].copy(),'firstPrivatePath':None}
+                snapshots[who]=(rebake,attached.get(who),r)
+                before[who]={'samples':reviews[who].copy(),'firstPrivatePath':None,
+                             'fromIdleSample':changes(baseline.get(who),r),'duringDeploy':None}
         if kind=='VEHICLE_STAIR_DEPLOY':
-            open_event={'deploy':t,'open':None,'idle':before}
+            open_event={'deploy':t,'open':None,'idle':before,'probes':probes.copy()}
             events.append(open_event)
             before={}
+        if (open_event and kind=='VEHICLE_STAIR_WORK' and r.get('phase')=='before_release'
+                and who in open_event['idle'] and r.get('private')=='1'):
+            mesh,token,start=snapshots[who]
+            if mesh==rebake and token==attached.get(who):
+                open_event['idle'][who]['duringDeploy']=changes(start,r)
         if open_event and kind=='VEHICLE_STAIR_OPEN':
             open_event['open']=t
             open_event=None

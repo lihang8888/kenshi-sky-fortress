@@ -1,0 +1,10 @@
+0.0.46.195  Deck jobs and obstacle avoidance
+
+Fixed an issue that could leave crew idle after the gangway was raised, even when they could reach their workstations. Crew can now find more storage racks, water tanks and workstations on their deck.
+
+Improved turret recovery when loading a save. Mounted turrets are less likely to be reported as missing.
+
+The airship checks for obstacles earlier during descent. When the hull is touching an obstacle, reversing or using the vertical escape control now checks for room to move away. The ship will still stop if the way up is blocked.
+
+Known issue
+The ship may stop if the game briefly loses track of the deck under a crew member. In flight mode, right-click your destination again to resume.

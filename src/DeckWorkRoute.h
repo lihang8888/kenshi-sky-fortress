@@ -76,6 +76,86 @@ namespace DeckWorkRoute
         return section>=0 && key!=~0U && (key>>22)==static_cast<unsigned int>(section) &&
             (comps.empty() || FaceKeyComponent(comps,key)>=0);
     }
+    // This supplies only a component witness for the wall predicate. It
+    // never changes the point the game chose or the actual walking route.
+    enum StationSource { MISSING_FACE, USAGE_POINT, POSITION_MARKER, BUILDING_ORIGIN, SAME_FLOOR };
+    struct Approach
+    {
+        int component;
+        unsigned int face;
+        StationSource source;
+        Approach(int c,unsigned int k,StationSource s):component(c),face(k),source(s) {}
+    };
+    typedef std::vector<int> WorkAreas;
+    inline void addArea(WorkAreas& areas,int component)
+    {
+        if(component>=0 && std::find(areas.begin(),areas.end(),component)==areas.end())
+            areas.push_back(component);
+    }
+    // One verified, packed face per component. A nearer face on a different
+    // island must neither authorize the worker nor hide their own approach.
+    struct Approaches
+    {
+        std::vector<Approach> points;
+        const Approach* find(int component) const
+        {
+            for(size_t i=0;i<points.size();++i)
+                if(points[i].component==component) return &points[i];
+            return NULL;
+        }
+        bool covers(const WorkAreas& areas) const
+        {
+            for(size_t i=0;i<areas.size();++i) if(!find(areas[i])) return false;
+            return true;
+        }
+        unsigned int firstFace() const { return points.empty()?~0U:points.front().face; }
+    };
+    inline Vector ringOffset(int direction,double radius)
+    {
+        static const double axis[8]={1,.7071067811865475,0,-.7071067811865475,-1,-.7071067811865475,0,.7071067811865475};
+        return Vector(axis[direction],0,axis[(direction+6)%8])*radius;
+    }
+    struct Station
+    {
+        Vector origin,marker;
+        std::vector<Vector> nodes;
+        Station(const Vector& p,const Vector& m):origin(p),marker(m) {}
+
+        template<class Mesh> void sample(Mesh& mesh,const std::vector<int>& comps,
+            const Vector& point,const Vector& extent,StationSource source,Approaches& out) const
+        {
+            if(!DeckWork::onStationFloor(origin,point)) return;
+            Vector hit;
+            const unsigned int key=mesh.closest(point,hit,extent);
+            if(!DeckWork::workFaces(comps,mesh.runtimeIndex(),key,key) ||
+               !DeckWork::onStationFloor(origin,hit) ||
+               (source!=SAME_FLOOR && !DeckWork::stationHit(point,hit))) return;
+            const int area=FaceKeyComponent(comps,key);
+            if(!out.find(area)) out.points.push_back(Approach(area,key,source));
+        }
+        template<class Mesh> void project(Mesh& mesh,const std::vector<int>& comps,
+            const WorkAreas& areas,Approaches& out) const
+        {
+            out.points.clear();
+            if(areas.empty() || comps.empty() || !origin.finite()) return;
+            const Vector nearBox(12,6,12);
+            for(size_t i=0;i<nodes.size() && !out.covers(areas);++i)
+                sample(mesh,comps,nodes[i],nearBox,USAGE_POINT,out);
+            if(!out.covers(areas) && !exact(origin,marker))
+                sample(mesh,comps,marker,nearBox,POSITION_MARKER,out);
+            if(!out.covers(areas)) sample(mesh,comps,origin,nearBox,BUILDING_ORIGIN,out);
+            if(!out.covers(areas)) sample(mesh,comps,origin,Vector(36,4,36),SAME_FLOOR,out);
+            // Havok returns only the nearest face. Search from offsets as
+            // well, keeping the same floor and radius relative to the site.
+            static const double radii[3]={10,20,32};
+            for(int i=0;i<3;++i)
+                for(int j=0;j<8;++j)
+                {
+                    if(out.covers(areas)) return;
+                    sample(mesh,comps,origin+ringOffset(j,radii[i]),Vector(8,4,8),SAME_FLOOR,out);
+                }
+        }
+    };
     template<class Mesh> bool locate(Mesh& mesh,const std::vector<int>& comps,int section,const Vector& feet,
         Point& start,bool& projected)
     {
@@ -154,14 +234,13 @@ namespace DeckWorkRoute
                 if(usable(comps,ka,q,p)) { out=p;return true; }
             }
         }
-        static const double axis[8]={1,.7071067811865475,0,-.7071067811865475,-1,-.7071067811865475,0,.7071067811865475};
         static const double radii[3]={10,20,32};
         for(int i=0;i<3;++i)
         {
             double best=1e30;
             for(int j=0;j<8;++j)
             {
-                const Vector at=q+Vector(axis[j],0,axis[(j+6)%8])*radii[i];
+                const Vector at=q+ringOffset(j,radii[i]);
                 Point p;p.key=mesh.closest(at,p.position,Vector(8,36,8));
                 if(!usable(comps,ka,q,p)) continue;
                 const Vector d=p.position-q;

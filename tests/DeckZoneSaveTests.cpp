@@ -435,6 +435,26 @@ int main(int argc,char** argv)
             Check(LightOffset(410.7357483,100,offset) && fabs(100+offset-410.7357483)<0.001,"terrain interim offset");
             Check(LightOffset(410.7357483,360.2442627,offset) && fabs(offset-50.4914856)<0.001,"remount offset");
             Check(!LightOffset(410.7,-1000000,offset),"invalid terrain");
+            {
+                Identity turret,host;
+                turret.container=1487;turret.containerSerial=11111;turret.index=1024;turret.serial=1160156288U;
+                host.container=1551;host.containerSerial=11111;host.index=250;host.serial=3360473600U;
+                Identity assigned=turret;assigned.container=host.container;assigned.index=700;
+                Identity registered=turret,wrongHost=host; ++wrongHost.serial;
+                Links pending;pending[turret]=host;
+                Check(!CommitMount(pending,turret,host,turret,assigned,host,wrongHost,registered),"wrong parent");
+                Check(!CommitMount(pending,turret,wrongHost,turret,assigned,host,host,registered),"wrong saved edge");
+                Check(!CommitMount(pending,turret,host,turret,host,host,host,registered),"self mount");
+                Check(!CommitMount(pending,turret,host,turret,Identity(),host,host,registered),"empty new identity");
+                Check(!CommitMount(pending,turret,host,assigned,turret,host,host,registered),"stale live mapping");
+                Check(pending.size()==1 && Same(registered,turret),"failed commit consumed pending or changed ID");
+                Check(CommitMount(pending,turret,host,turret,assigned,host,host,registered) &&
+                    pending.empty() && Same(registered,assigned),"migrated turret lost after mount");
+                Check(!CommitMount(pending,turret,host,assigned,turret,host,host,registered),"repeated commit");
+                pending[turret]=host;
+                Check(CommitMount(pending,turret,host,assigned,assigned,host,host,registered) &&
+                    Same(registered,assigned),"unchanged live handle");
+            }
             Index valid;valid.add(e);Snapshot test=ship;
             Check(valid.resolve(test,links)==1 && test.buildings[0].instanceID=="native","native renumber missed");
             Check(valid.resolve(test,links)==0,"alias not idempotent");

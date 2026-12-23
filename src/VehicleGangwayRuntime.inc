@@ -425,9 +425,10 @@
                 AI* ai=c->getAI();
                 AITaskSytem* tasks=ai?ai->getTaskSystem():NULL;
                 Tasker* action=ai && ai->body?ai->body->getCurrentActionOrMessage():NULL;
+                DeckContext member=NativeDeckCharacter::registry.forCharacter(h);
                 std::ostringstream ev;
                 ev<<"VEHICLE_STAIR_WORK phase="<<phase<<" character="<<people[i].index<<':'<<people[i].serial
-                  <<" private="<<(NativeDeckCharacter::registry.forCharacter(h).get()!=NULL)
+                  <<" private="<<(member.get()!=NULL)
                   <<" pos="<<m->getPosition()<<" destination="<<m->destination<<" moving="<<m->isCurrentlyMoving()
                   <<" path="<<static_cast<int>(h->pathState)<<" face="<<h->currentFace;
                 if(tasks && ReadableSpan(tasks,sizeof(AITaskSytem)))
@@ -450,6 +451,12 @@
                     }
                 }
                 else ev<<" task=none";
+                if(member)
+                {
+                    NativeDeckCharacter::Guard lock(member->mutex);
+                    ev<<" accepted="<<member->accepted<<" rejected="<<member->rejected;
+                    member->workTrace.append(ev);
+                }
                 Record(ev.str()); ++logged;
             }
         }
@@ -830,6 +837,8 @@
             size_t keptPrivate = 0;
             if(!generating)
             {
+                // Last sample on the same private contexts, before the handoff.
+                ObserveStairWork(b,"before_release");
                 NativeDeckCharacter::Guard lock(owner->mutex);
                 const DeckMembers members = NativeDeckCharacter::registry.all();
                 for(size_t i = 0; i < members.size(); ++i)

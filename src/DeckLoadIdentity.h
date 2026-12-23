@@ -90,6 +90,21 @@ namespace DeckLoadIdentity
         return s.position+p+t*s.w+Vector(s.y*t.z-s.z*t.y,s.z*t.x-s.x*t.z,s.x*t.y-s.y*t.x);
     }
     typedef std::map<Identity,Identity,IdentityLess> Links;
+    // A native setter can move the very same physical object into its
+    // parent's zone, allocating a new index. Only replace a known mapping
+    // while its verified edge is still pending in this load.
+    inline bool CommitMount(Links& waiting,const Identity& savedChild,const Identity& savedParent,
+        const Identity& before,const Identity& after,const Identity& parent,const Identity& mounted,
+        Identity& registered)
+    {
+        Links::iterator edge=waiting.find(savedChild);
+        if(edge==waiting.end() || !Same(edge->second,savedParent) ||
+           !Same(mounted,parent) || Same(after,parent) || after.type!=0 ||
+           !after.container || !after.serial || !Same(registered,before)) return false;
+        registered=after;
+        waiting.erase(edge);
+        return true;
+    }
     struct Index
     {
         typedef std::map<Identity,Evidence,IdentityLess> Items;
