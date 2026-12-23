@@ -156,6 +156,16 @@
                 const VehicleStreaming::Cell& cell=g_streamHomes[i];ZoneMap* home=ou->zoneMgr->getZoneMap(cell.x,cell.z);
                 event<<cell.x<<','<<cell.z<<':'<<(home && home->isLoadedMT())<<';';
             }
+            if(g_loadRecoveryPending)
+            {
+                event<<" loading=";
+                for(size_t i=0;i<g_streamRequests.size();++i)
+                {
+                    const VehicleStreaming::Cell& cell=g_streamRequests[i];
+                    ZoneMap* zone=ou->zoneMgr->getZoneMap(cell.x,cell.z);
+                    event<<cell.x<<','<<cell.z<<':'<<(zone && zone->isLoadedMT())<<';';
+                }
+            }
             Record(event.str());
         }
     }

@@ -76,7 +76,7 @@
 #include "DeckSave.h"
 #include "DeckRecoveryCopy.h"
 #include "DeckZoneSave.h"
-#include "DeckLoadIdentity.h"
+#include "DeckImport.h"
 #include "PassengerFollow.h"
 #include "DeckMoveIntent.h"
 #include "TrialFlight.h"
@@ -8942,9 +8942,7 @@ namespace
         std::string bytes;
         if(!ReadZoneBytes(folder+L"/quick.save",bytes,budget)) return;
         const DeckZoneSave::ZoneIndex listed=DeckZoneSave::ReadIndex(bytes);
-        std::set<unsigned int> cells;
-        if(s.present && s.platform.container) cells.insert(s.platform.container);
-        for(size_t i=0;i<s.buildings.size();++i) cells.insert(s.buildings[i].identity.container);
+        const std::set<unsigned int> cells=DeckImport::Cells(s);
         DeckLoadIdentity::Index index;
         for(std::set<unsigned int>::const_iterator it=cells.begin();it!=cells.end();++it)
         {
@@ -8969,6 +8967,30 @@ namespace
 
     int (*g_saveGameOriginal)(SaveManager*,const std::string&,const std::string&)=NULL;
     int (*g_loadGameOriginal)(SaveManager*,const std::string&,const std::string&)=NULL;
+    int (*g_importGameOriginal)(SaveManager*,const std::string&,const std::string&,int)=NULL;
+
+    void AuditImportedDeck(const DeckSave::Snapshot& s)
+    {
+        SaveFileSystem* fs=SaveFileSystem::getSingleton();
+        if(!fs) return;
+        const std::set<unsigned int> cells=DeckImport::Cells(s);
+        DeckLoadIdentity::Index index;
+        size_t budget=134217728,read=0;
+        for(std::set<unsigned int>::const_iterator i=cells.begin();i!=cells.end();++i)
+        {
+            if(!*i || *i>4096) continue;
+            std::ostringstream key;key<<"zone/zone."<<(*i-1)%64<<'.'<<(*i-1)/64<<".zone";
+            std::string bytes;
+            if(!fs->fileExists(key.str()) || !ReadZoneBytes(NativeSavePath(fs->readFile(key.str())),bytes,budget)) continue;
+            index.read(bytes,*i);
+            ++read;
+        }
+        const DeckImport::Audit audit(s,index);
+        std::ostringstream ev;ev<<"DECK_IMPORT_ZONES read="<<read<<" expected="<<cells.size()
+            <<" platform="<<audit.platform<<" buildings="<<audit.children<<" total="<<s.buildings.size();
+        Record(ev.str());
+    }
+
     bool BackupLoadedDeck()
     {
         if(g_deckSourceCopied) return true;
@@ -9121,9 +9143,15 @@ namespace
         g_trackedShipDeckScope.clearLoadContainers();
     }
 
-    int LoadGameHook(SaveManager* self,const std::string& location,const std::string& name)
+    int LoadDeckWorld(SaveManager* self,const std::string& location,const std::string& name,bool importing,int flags)
     {
         const DWORD loadStart=GetTickCount();
+        const DeckImport::Plan plan(importing,flags);
+        if(importing)
+        {
+            std::ostringstream ev;ev<<"DECK_IMPORT_ENTER slot="<<name<<" flags="<<flags
+                <<" buildings="<<plan.recover<<" crew="<<plan.crew;Record(ev.str());
+        }
         ClearLandingAnchors();g_savedMooringUID.clear();
         g_sceneChecks=0;
         Record("DECK_LOAD_ENTER slot="+name);
@@ -9138,15 +9166,16 @@ namespace
         ClearDeckChildBuildings();ResetStation();ClearLooseItemWatch();
         g_deferredFlight.resetData();
         ApplyDrive(std::string(),DeckSave::DriveSettings());
-        const bool resetPositions=(self->flags & SaveManager::RESET_POSITION)!=0;
+        const bool resetPositions=plan.reset;
         ClearLoadRecovery();
-        // ResetHook can run inside g_loadGameOriginal. Preserve the source on
+        // ResetHook can run inside either native entry. Preserve the source on
         // the stack until the post-load metadata has been verified.
         std::wstring sourceFolder;
         std::string prefetchedMetadata;
         DeckSave::Snapshot early;
-        g_roomLoad.begin(!resetPositions && g_seedHooksReady);
-        if(g_roomLoad.active())
+        const bool recover=plan.recover && g_seedHooksReady;
+        g_roomLoad.begin(recover);
+        if(g_roomLoad.active() || (importing && recover))
         {
             try
             {
@@ -9189,7 +9218,7 @@ namespace
         int result=-1;
         {
             NativeLoadScope nativeLoad(g_inNativeLoad);
-            result=g_loadGameOriginal(self,location,name);
+            result=importing ? g_importGameOriginal(self,location,name,flags) : g_loadGameOriginal(self,location,name);
         }
         {
             std::ostringstream trace;trace<<"DECK_LOAD_NATIVE_END result="<<result
@@ -9200,8 +9229,22 @@ namespace
         try
         {
             DeckSave::Snapshot snapshot;
-            std::string metadataReason="native_load_failed_or_reset_positions";
-            const bool parsed=result==0 && !resetPositions && g_seedHooksReady && ReadDeckSave(snapshot,metadataReason);
+            std::string metadataReason="native_load_failed";
+            bool parsed=false;
+            if(result==0 && !plan.recover) metadataReason=importing?"import_buildings_off":"reset_positions";
+            else if(result==0 && !g_seedHooksReady) metadataReason="seed_hooks_unavailable";
+            else if(result==0 && importing)
+            {
+                // The temporary import world contains selected native files only.
+                // Re-read the original slot without writing into either world.
+                metadataReason="import_source_unavailable";
+                if(!sourceFolder.empty() && ReadDeckFile(sourceFolder+L"/"+NativeSavePath(DECK_SAVE_FILE),snapshot,metadataReason))
+                {
+                    parsed=DeckImport::SameSource(prefetchedMetadata,snapshot);
+                    metadataReason=parsed?"import_source_verified":"import_source_changed";
+                }
+            }
+            else if(result==0) parsed=ReadDeckSave(snapshot,metadataReason);
             Record("DECK_LOAD_METADATA reason="+metadataReason);
             if(parsed && snapshot.present)
             {
@@ -9213,13 +9256,21 @@ namespace
                     g_trackedShipDeckScope.addLoadContainer(snapshot.buildings[i].identity.container);
                 }
                 g_deckSourceMetadata=DeckSave::Encode(snapshot);
-                try { ReadDeckCargo(g_deckSourceMetadata); } catch(...) { Record("DECK_CARGO_LOAD unavailable=1"); }
+                if(!importing)
+                {
+                    try { ReadDeckCargo(g_deckSourceMetadata); } catch(...) { Record("DECK_CARGO_LOAD unavailable=1"); }
+                }
                 if(!prefetchedMetadata.empty() && g_deckSourceMetadata==prefetchedMetadata)
                     snapshot.buildings.swap(early.buildings);
                 else if(!prefetchedMetadata.empty())
                 {
                     g_roomLoad.begin(true);
                     Record("DECK_LOAD_EVIDENCE_RESET source changed during load");
+                }
+                if(importing)
+                {
+                    plan.apply(snapshot);
+                    try { AuditImportedDeck(snapshot); } catch(...) { Record("DECK_IMPORT_ZONES audit_unavailable=1"); }
                 }
                 g_roomLoad.publish(snapshot);
                 g_deckSourceFolder.swap(sourceFolder);
@@ -9239,9 +9290,11 @@ namespace
                 g_roomLoad.begin(false);
                 std::ostringstream event; event<<"DECK_LOAD_NO_RECOVERY result="<<result<<" resetPositions="<<resetPositions
                     <<" slot="<<name<<" metadataParsed="<<parsed<<" reason="<<metadataReason; Record(event.str());
-                if(result==0 && !resetPositions)
+                if(importing) g_shipAirShadow.clear();
+                if(result==0 && plan.recover)
                 {
-                    g_loadMetadataNotice=L"此存档没有可用的平台乘员恢复记录，无法自动还原高度。\n重新锁定平台、让人物上甲板后保存新档，再验证读档。";
+                    g_loadMetadataNotice=importing ? L"导入时未能核对原存档的平台记录，请保留原档并检查日志。" :
+                        L"此存档没有可用的平台乘员恢复记录，无法自动还原高度。\n重新锁定平台、让人物上甲板后保存新档，再验证读档。";
                     SetText(g_status,g_loadMetadataNotice);
                 }
             }
@@ -9249,6 +9302,12 @@ namespace
         catch(const std::exception& e) { g_roomLoad.begin(false);ClearLoadRecovery(); Record(std::string("DECK_LOAD_FAILED: ")+e.what()); }
         return result;
     }
+
+    int LoadGameHook(SaveManager* self,const std::string& location,const std::string& name)
+    { return LoadDeckWorld(self,location,name,false,self->flags); }
+
+    int ImportGameHook(SaveManager* self,const std::string& location,const std::string& name,int flags)
+    { return LoadDeckWorld(self,location,name,true,flags); }
 
     bool SavedPlatformMatches(Building* b)
     {
@@ -11005,7 +11064,7 @@ namespace
         g_window = gui->createWidget<MyGUI::Window>("Kenshi_WindowCX",
             view.width - width - 20, 20, width, height, MyGUI::Align::Default,
             "Window", "FloatingBaseMovementLabWindow");
-        g_window->setCaption(MyGUI::UString(L"悬浮基地 · 移动控制 0.0.46.189"));
+        g_window->setCaption(MyGUI::UString(L"悬浮基地 · 移动控制 0.0.46.190"));
         g_window->setMinSize(width, height);
         g_window->setMaxSize(width, height);
         MyGUI::Widget* client = g_window->getClientWidget();
@@ -11052,7 +11111,7 @@ namespace
         const int auditHeight=view.height>700?600:view.height-40;
         g_auditWindow=gui->createWidget<MyGUI::Window>("Kenshi_WindowCX",20,20,auditWidth,auditHeight,
             MyGUI::Align::Default,"Window","FloatingBasePassengerAuditWindow");
-        g_auditWindow->setCaption(MyGUI::UString(L"乘员检查 · 0.0.46.189"));
+        g_auditWindow->setCaption(MyGUI::UString(L"乘员检查 · 0.0.46.190"));
         g_auditWindow->setMinSize(auditWidth,auditHeight); g_auditWindow->setMaxSize(auditWidth,auditHeight);
         MyGUI::Widget* auditClient=g_auditWindow->getClientWidget();
         MyGUI::EditBox* auditBody=auditClient->createWidgetReal<MyGUI::EditBox>("Kenshi_WordWrapEmpty",
@@ -11265,6 +11324,13 @@ namespace
             KenshiLib::SUCCESS!=KenshiLib::AddHook(load,LoadGameHook,&g_loadGameOriginal))
         { Record("DECK_SAVE_DISABLED: save/load hook installation incomplete."); return; }
         const intptr_t base=reinterpret_cast<intptr_t>(GetModuleHandleW(NULL));
+        const intptr_t importGame=ResolveGameMethod(&SaveManager::importGame,"SaveManager importGame");
+        if(importGame==base+0x3788F0 && SaveManager::RESET_POSITION==DeckImport::ResetPosition &&
+            SaveManager::IMPORT_SQUAD==DeckImport::Squad && SaveManager::IMPORT_BUILDINGS==DeckImport::Buildings &&
+            MatchesCode(importGame,0x1563,0x7BD8E270U) &&
+            KenshiLib::SUCCESS==KenshiLib::AddHook(importGame,ImportGameHook,&g_importGameOriginal))
+            Record("DECK_IMPORT_READY sourceSlot=1 respectsBuildingAndSquadFlags=1");
+        else Record("DECK_IMPORT_DISABLED: import signature or hook mismatch; ordinary load retained.");
         const intptr_t commit=ResolveGameMethod(&SaveFileSystem::saveGame,"save filesystem commit");
         g_commitCaller=reinterpret_cast<void*>(base+0x37650A);
         if(save==base+0x375220 && commit==base+0x473380 && offsetof(SaveFileSystem,fileSystem)==0x88 &&
@@ -11841,7 +11907,7 @@ __declspec(dllexport) void startPlugin()
     RotateLogIfLarge();
     NativePlatformMotion::ReadableCallback()=DeckCaptureSpan;
     NativeDeckCharacter::releaseMotionScratch=ReleaseDeckMotionScratch;
-    Record("FloatingBaseMovementLab 0.0.46.189 loaded; shared multiplayer deck navigation, unlimited automatic membership and empty deck; XYZ live translation with atomic group rollback and native locomotion; native preflight required.");
+    Record("FloatingBaseMovementLab 0.0.46.190 loaded; shared multiplayer deck navigation, unlimited automatic membership and empty deck; XYZ live translation with atomic group rollback and native locomotion; native preflight required.");
     const intptr_t titleAddress = ResolveGameMethod(&TitleScreen::_CONSTRUCTOR, "TitleScreen constructor");
     const intptr_t resetAddress = ResolveGameMethod(&PlayerInterface::clearAndReset, "PlayerInterface reset");
     const intptr_t createAddress = ResolveGameMethod(&Building::_NV_createPhysical, "Building createPhysical");

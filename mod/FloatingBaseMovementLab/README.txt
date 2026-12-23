@@ -1,4 +1,4 @@
-﻿FloatingBaseMovementLab (Sky Fortress / 浮空基地) 0.0.46.189
+﻿FloatingBaseMovementLab (Sky Fortress / 浮空基地) 0.0.46.190
 For Steam Kenshi 1.0.65 (64-bit) + RE_Kenshi 0.3.5
 
 ========================================================================
@@ -76,6 +76,10 @@ Ship Command Mode & Bridge Pill (top-center bar):
 ========================================================================
 - NEVER check "Reset Squad Positions" when loading a save with a docked
   or airborne ship. Allow deck navigation sync to finish after load.
+- For Import Game, enable Import Buildings. Keep your squad and leave
+  Reset Squad Positions unchecked to restore crew to the deck. Run at
+  normal speed while distant zones load. Check the hull, buildings and
+  crew before saving to a new slot. Keep the original save.
 - Runtime logs are written next to the DLL as movement-check.txt and
   automatically rotate to movement-check.prev.txt at 8 MB. Safety
   zone backups during deck recovery are written under deck-recovery/.
