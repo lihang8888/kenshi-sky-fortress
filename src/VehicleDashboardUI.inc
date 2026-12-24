@@ -239,7 +239,7 @@
         const int diagY=(std::min)(view.height-diagH-12,dashY+dashH+12);
         g_diagStatusWindow=gui->createWidget<MyGUI::Window>("Kenshi_WindowCX",diagX,diagY,diagW,diagH,
             MyGUI::Align::Default,"Window","FloatingBaseDiagStatusWindow");
-        g_diagStatusWindow->setCaption(MyGUI::UString(L"船体状态与异常诊断 · 0.0.46.195"));
+        g_diagStatusWindow->setCaption(MyGUI::UString(L"船体状态与异常诊断 · 0.0.46.204"));
         g_diagStatusWindow->setMinSize(diagW,diagH);
         g_diagStatusWindow->setMaxSize(diagW,diagH);
         MyGUI::Widget* diagClient=g_diagStatusWindow->getClientWidget();

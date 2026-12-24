@@ -422,6 +422,8 @@ namespace
     DeckSave::DriveSettings g_driveMemory;
     bool InBuildPreviewMode();
     void ClearBuildPreviewState();
+    void UpdateDeckGunModels();
+    void ReportDeckGunPose(Building* host,Building* gun,const char* phase);
     void ResetDeckBuildHeightOffset();
     bool ComputeVehicleDeckTopY(Building* b,const Ogre::Vector3& probeXZ,float& topY);
     double DeckBuildOuterMargin(Building* b);
@@ -902,6 +904,15 @@ namespace
             targets=list;
             InterlockedExchange(&active,targets.empty()?0:1);
             LeaveCriticalSection(&mutex);
+        }
+        bool owns(const hand& h)
+        {
+            if(!active || h.isNull()) return false;
+            const TargetKey key(h);
+            EnterCriticalSection(&mutex);
+            const bool found=active && (key==host || std::find(targets.begin(),targets.end(),key)!=targets.end());
+            LeaveCriticalSection(&mutex);
+            return found;
         }
         bool snapshot(std::vector<TargetKey>& out)
         {
@@ -3582,6 +3593,60 @@ namespace
     }
 
 
+    // Public NPCs are never enrolled or moved onto private navigation here.
+    // Query beneath the hull only after identifying an actual ship support.
+    bool ResolvePublicGround(CharMovement* m,const char* phase)
+    {
+        if(!m || !m->havokCharacter || !g_publicNavExclude.active || !g_shipAirShadow.active ||
+           g_inNativeLoad || g_loadRecoveryPending || !ou || !ou->physics) return false;
+        const float y=NativeDeckProbe::At<TransientSeeds::Point4>(&m->havokCharacter->position,0).values[1]*10.f;
+        const Ogre::Vector3 pos=m->pos;
+        if(!(pos.y-y>96.f)) return false;
+        DeckAirShadow::Bounds shadow;
+        if(!g_shipAirShadow.snapshot(shadow) || !shadow.splitGround(pos.x,pos.z,pos.y,y)) return false;
+        try
+        {
+            Character* c=m->getCharacter();
+            if(!c || c->getMovement()!=m || c->isPlayerCharacter() || c->isBeingCarried() ||
+               c->isDead() || c->isRagdoll() || GangwayOpen() || ou->isLoadingFromASaveGame() ||
+               NativeDeckCharacter::registry.forCharacter(m->havokCharacter)) return false;
+            NativePlatformMotion::TryLock lock;
+            if(!lock.locked() || !ou->physics->queuesAreClearMT()) return false;
+            bool owned=g_publicNavExclude.owns(m->building);
+            if(!owned)
+            {
+                physHit upper(true,true,pos.y-4.f);
+                UtilityT::traceFloorHeight(upper,pos+Ogre::Vector3(0,4,0),0);
+                owned=upper.hit && !upper._traceWasAborted && fabs(upper.position.y-pos.y)<=3.f &&
+                      g_publicNavExclude.owns(upper.hitObject);
+            }
+            if(!owned) return false;
+            physHit lower(true,true,y-82.f);
+            UtilityT::traceFloorHeight(lower,Ogre::Vector3(pos.x,shadow.bottomY-3.f,pos.z),0);
+            const bool verified=lower.hit && shadow.verifiedLower(y,lower.position.y,lower.hit,
+                lower._traceWasAborted,g_publicNavExclude.owns(lower.hitObject));
+            if(verified)
+            {
+                m->pos.y=lower.position.y;
+                m->building=lower.hitObject;m->floorGroup=lower.group();
+                c->pos.y=m->pos.y;
+                m->teleportCollisionHull(m->pos);
+            }
+            static volatile LONG fixed=0,missed=0;
+            const LONG n=InterlockedIncrement(verified?&fixed:&missed);
+            if(n<=16 || (n>0 && (n&(n-1))==0))
+            {
+                const hand& id=c->getHandle();
+                std::ostringstream ev;ev<<"DECK_PUBLIC_GROUND phase="<<phase<<" corrected="<<verified
+                    <<" count="<<n<<" character="<<id.index<<':'<<id.serial<<" before="<<pos
+                    <<" navY="<<y<<" bottom="<<shadow.bottomY<<" afterY="<<m->pos.y;
+                Record(ev.str());
+            }
+            return verified;
+        }
+        catch(const std::exception&) { return false; }
+    }
+
     void (*g_movementUpdateOriginal)(CharMovement*,float)=NULL;
     void MovementUpdateHook(CharMovement* self,float elapsed)
     {
@@ -3617,6 +3682,12 @@ namespace
             {
                 const Ogre::Vector3 before=self->getPosition();
                 g_movementUpdateOriginal(self,elapsed);
+                // Some native actions finish ground resolution outside Ground().
+                if(NativeDeckCharacter::coherentGround && self->pos.y<before.y-12.0f)
+                {
+                    try { NativeDeckCharacter::coherentGround(*context,self); }
+                    catch(const std::exception&) { /* Preserve the native result on a failed query. */ }
+                }
                 const Ogre::Vector3 after=self->getPosition();
                 ++context->updates;
                 const double moved=(after-before).length();
@@ -3625,6 +3696,7 @@ namespace
             }
         }
         g_movementUpdateOriginal(self,elapsed);
+        if(NativeDeckCharacter::publicGround) NativeDeckCharacter::publicGround(self,"update");
     }
 
     bool IsDeckHostOrClone(Building* host,const hand& hitObject)
@@ -4140,7 +4212,7 @@ namespace
             fabs(p.z-bounds.mCenter.z)<=bounds.mHalfSize.z+8.0f;
     }
 
-    bool DeckMemberSupportedOrRepaired(const DeckContext& member,Building* b,CharMovement* m,bool allowEnvelopeFallback)
+    bool DeckMemberSupportedOrRepaired(const DeckContext& member,Building* b,CharMovement* m,bool allowEnvelopeFallback,bool* missedDirect=NULL)
     {
         if(!member || !m || m->havokCharacter!=member->character) return false;
         HavokCharacter* h=m->havokCharacter;
@@ -4148,6 +4220,7 @@ namespace
         Vector hit; unsigned int hitKey=~0U;
         if(DeckMemberNavMeshSupported(member->deck,p,hit,hitKey)) return true;
 
+        if(missedDirect) *missedDirect=true;
         // Do not gate Havok fallback on currentFace != ~0U / validateFaceKey:
         // during fast climbs/descents currentFace can transiently desync while havok is still squarely on private surface.
         try
@@ -5746,12 +5819,113 @@ namespace
     // running, but publish one coherent height for an already enrolled actor.
     // A synchronous exact-owned floor trace is required before any repair;
     // neither a nearby hull nor a stale last-ground handle grants support.
+    struct DeckEdgeSurface
+    {
+        NativeDeckCharacter::Context& member;
+        Building* host;
+        int layer;
+        physHit centre;
+        DeckEdgeSurface(NativeDeckCharacter::Context& c,Building* b,int floor)
+            :member(c),host(b),layer(floor),centre(true,true,0.0f) {}
+        bool project(const Vector& p,double range,Vector& result,unsigned int& key)
+        {
+            key=member.deck.closest(p,result,Vector(range,3.0,range));
+            return key!=~0U && member.proxy->validateFaceKey(key) &&
+                DeckCharacterPolicy::FaceKeyComponent(member.shared->faceComponents,key)==member.shared->primaryComponent;
+        }
+        bool supported(const Vector& p,int index)
+        {
+            physHit test(true,true,static_cast<float>(p.y-3.0));
+            UtilityT::traceFloorHeight(test,Ogre::Vector3(static_cast<float>(p.x),
+                static_cast<float>(p.y+4.0),static_cast<float>(p.z)),layer);
+            if(!test.hit || test._traceWasAborted || !(test.normal.y>=0.85f) || !test.hitObject.isValid() ||
+                !(TargetKey(test.hitObject)==TargetKey(host->getHandle())) ||
+                !DeckGroundCoherence::Confirmed(true,false,true,
+                    Vector(test.position.x,test.position.y,test.position.z),p)) return false;
+            if(index==0) centre=test;
+            return test.group()==centre.group();
+        }
+    };
+
+    // Called after native ground resolution and before membership removal.
+    // An invalid old face is expected here. Never re-use it after a rebake.
+    bool RecoverDeckEdge(NativeDeckCharacter::Context& c,CharMovement* m,const Vector& h)
+    {
+        const Ogre::Vector3 before=m->pos;
+        if(!DeckGroundCoherence::EdgeDrop(Vector(before.x,before.y,before.z),h,!GangwayOpen()) ||
+            !c.shared || !c.proxy || c.shared->primaryComponent<0 || !ou->physics ||
+            g_loadRecoveryPending || ou->isLoadingFromASaveGame()) return false;
+        Character* person=c.person.getCharacter();
+        Building* b=c.platform.getBuilding();
+        HavokCharacter* actor=c.character;
+        if(!b || !b->isPhysical() || TemplateID(b)!="100005-FloatingBaseMovementLab.mod" ||
+            !person || person->getMovement()!=m || !(actor->radius>0 && actor->radius<=0.8f) ||
+            !c.sameRotation(b->getOrientation())) return false;
+        const Vector poseDelta=PositionOf(b)-c.platformPosition;
+        if(!poseDelta.finite() || poseDelta.dot(poseDelta)>0.0625) return false;
+        NativeDeckCharacter::Scope scope(c);
+        NativePlatformMotion::TryLock physics;
+        if(!physics.locked() || !ou->physics->queuesAreClearMT()) return false;
+        const int layer=m->getCurrentFloor();
+        // A real floor at the new height wins, including a lower gallery or stairs.
+        const bool belowHull=before.y<b->pos.y-60.0f;
+        if(!belowHull)
+        {
+            physHit lower(true,true,before.y-4.0f);
+            if(TraceDeckFloor(b,before,layer,lower,3.0f)) return false;
+        }
+        DeckEdgeSurface surface(c,b,layer);
+        Vector point;
+        unsigned int face=~0U;
+        const double radius=(std::max)(4.0,10.0*actor->radius);
+        DeckGroundCoherence::EdgeEvidence detail;
+        bool recovered=DeckGroundCoherence::EdgeLanding(surface,h,radius,point,face,belowHull,&detail);
+        if(!recovered && belowHull)
+        {
+            const Ogre::Vector3 axis=b->getOrientation()*Ogre::Vector3::UNIT_Z;
+            surface.layer=0; // Both gun galleries use the hull's exterior layer.
+            recovered=DeckGroundCoherence::GunLanding(surface,Vector(before.x,before.y,before.z),h,
+                PositionOf(b),std::atan2(double(axis.x),double(axis.z)),
+                actor->currentFace==~0U || !c.proxy->validateFaceKey(actor->currentFace),
+                radius,point,face,detail);
+        }
+        if(recovered)
+        {
+            const Ogre::Vector3 dest(static_cast<float>(point.x),static_cast<float>(point.y),static_cast<float>(point.z));
+            // Keep the native job, destination and corridor. Invalidate only
+            // the boundary cache at the unsupported position.
+            m->pos=dest;m->building=surface.centre.hitObject;m->floorGroup=surface.centre.group();
+            person->pos=dest;
+            NativeDeckProbe::At<TransientSeeds::Point4>(&actor->position,0)=NativeDeckProbe::Point(point*0.1);
+            actor->currentFace=actor->startingFace=face;
+            actor->boundary.m_size=actor->edgeCache.edges.m_size=0;
+            actor->edgeCache.radius=0;actor->positionChanged=true;
+            m->teleportCollisionHull(dest);
+            c.workRoute.clear();
+        }
+        const DWORD now=GetTickCount();
+        if(!c.edgeReported || c.edgeSuccess!=recovered || static_cast<DWORD>(now-c.lastEdgeReport)>=1000)
+        {
+            c.edgeReported=true;c.edgeSuccess=recovered;c.lastEdgeReport=now;
+            std::ostringstream ev;
+            ev<<(recovered?"DECK_EDGE_RECOVER":"DECK_EDGE_REJECT")<<" character="<<c.person.index<<':'<<c.person.serial
+              <<" movement="<<before<<" havok=("<<h.x<<','<<h.y<<','<<h.z<<") floor="<<layer
+              <<" state="<<static_cast<int>(actor->characterState)<<" shifts="<<c.shifts;
+            if(recovered) ev<<" landing="<<m->pos<<" face="<<face<<" radius="<<radius;
+            else ev<<" reason=no_verified_landing";
+            ev<<" edgeGap="<<detail.gap<<" belowHull="<<belowHull<<" edgeCheck="<<detail.reason;
+            Record(ev.str());
+        }
+        return recovered;
+    }
+
     bool CoherentDeckGround(NativeDeckCharacter::Context& c,CharMovement* m)
     {
         if(!NativeDeckCharacter::coherentGround || !m || !c.character || m->havokCharacter!=c.character || !FollowEligible(c.person.getCharacter()) ||
-            !c.liveShiftVerified || !c.deck.sourceReady() || c.character->currentFace==~0U ||
-            !c.proxy->validateFaceKey(c.character->currentFace)) return false;
+            !c.liveShiftVerified || !c.deck.sourceReady() || !c.proxy) return false;
         const Vector h=NativeDeckProbe::Value(NativeDeckProbe::At<TransientSeeds::Point4>(&c.character->position,0))*10.0;
+        if(h.y-m->pos.y>12.0 && RecoverDeckEdge(c,m,h)) return true;
+        if(c.character->currentFace==~0U || !c.proxy->validateFaceKey(c.character->currentFace)) return false;
         Vector floor;const unsigned int face=c.deck.closest(h,floor);
         const Ogre::Vector3 before=m->pos;
         if(face==~0U || !DeckGroundCoherence::Candidate(Vector(before.x,before.y,before.z),h,floor)) return false;
@@ -6698,6 +6872,19 @@ namespace
         }
     };
 
+    struct TurnFaceQuery
+    {
+        NativeDeckCharacter::Context& member;
+        explicit TurnFaceQuery(NativeDeckCharacter::Context& m):member(m) {}
+        unsigned int closest(const Vector& p,Vector& hit,const Vector& half)
+        { return member.deck.closest(p,hit,half); }
+        bool primary(unsigned int key) const
+        {
+            return member.proxy->validateFaceKey(key) && member.shared->primaryComponent>=0 &&
+                DeckCharacterPolicy::FaceKeyComponent(member.shared->faceComponents,key)==member.shared->primaryComponent;
+        }
+    };
+    DeckCharacterPolicy::TurnRetryBudget g_turnRetry;
     struct DeckMemberStep
     {
         CrewVisual visual;
@@ -6720,19 +6907,30 @@ namespace
         unsigned int oldShifts;
         DeckInteractionFrame::Track<TargetKey> interaction;
         bool hasInteraction,approachSeen;
+        bool probeTurn,probedTurn;
+        DeckCharacterPolicy::TurnContact beforeTurn;
+        unsigned int turnWitness;
         TargetKey interactionSubject;
         Vector interactionTask;
         size_t actionTag,actionIndex;
         DeckApproach::Plan<TargetKey> approach;
         explicit DeckMemberStep(const DeckContext& member)
-            : context(member),world(NULL),person(NULL),movement(NULL),ai(NULL),tasks(NULL),oldShifts(0) {}
+            : context(member),world(NULL),person(NULL),movement(NULL),ai(NULL),tasks(NULL),oldShifts(0),probeTurn(false),probedTurn(false),turnWitness(~0U) {}
         bool onSurface()
         {
             Character* c=context->person.getCharacter(); CharMovement* m=c?c->getMovement():NULL;
             if(!m || m->havokCharacter!=context->character) return false;
             CoherentDeckGround(*context,m);
             Building* b=context->platform.getBuilding();
-            return DeckMemberSupportedOrRepaired(context,b,m,!GangwayOpen());
+            return DeckMemberSupportedOrRepaired(context,b,m,!GangwayOpen(),&probeTurn);
+        }
+        bool turnContact(const Vector& feet,int layer,const physHit& hit,DeckCharacterPolicy::TurnContact& out)
+        {
+            size_t slot=0;
+            if(!hit.hit || hit._traceWasAborted || !hit.shape || !context->shared ||
+                !IsDeckHostOrChild(world->building,hit.hitObject) ||
+                !context->shared->shapePoses.slot(hit.shape,slot)) return false;
+            return out.observe(slot,layer,feet,Vector(hit.position.x,hit.position.y,hit.position.z),hit.normal.y);
         }
         void capture(DeckWorldStep& platform)
         {
@@ -6805,6 +7003,16 @@ namespace
             g_deckStepPerformance.edges+=context->character->currentPath.m_size;
             const Ogre::Vector3 p=movement->getPosition();
             const Vector feet(p.x,p.y,p.z);
+            turnWitness=~0U;
+            beforeTurn=DeckCharacterPolicy::TurnContact();
+            probedTurn=world->turning && probeTurn && !GangwayOpen();
+            if(probedTurn)
+            {
+                const int layer=movement->getCurrentFloor();
+                physHit hit(true,true,p.y-24.0f);
+                if(TraceDeckFloor(world->building,p,layer,hit,20.0f))
+                    turnContact(feet,layer,hit,beforeTurn);
+            }
             nextPerson=world->transform.point(feet);
             feetAnchor.prepared=false;
             if(person && movement->movementMode==MOVE_NORMAL && !movement->animationOverride &&
@@ -6922,8 +7130,32 @@ namespace
             world->collision.requireLive();
             if(!navOk && !(supportOk && ConfirmedMainDeckFace(context,world->building,nextOgre,floor,navigationPoint,rotKey,moved,&support)))
             {
-                supportDiagnostic(support);
-                throw std::runtime_error("rotated private deck does not support group member");
+                DeckCharacterPolicy::TurnContact afterTurn;
+                const bool owned=!GangwayOpen() && context->shared==world->owner->shared &&
+                    turnContact(point,floor,support,afterTurn);
+                if(owned && !probedTurn)
+                {
+                    // A before-pose ray cannot be taken after the world moved.
+                    // Roll this entire step back and arm only this member.
+                    probeTurn=true;
+                    throw DeckCharacterPolicy::RetryTurnContact();
+                }
+                if(owned && beforeTurn.matches(afterTurn))
+                {
+                    TurnFaceQuery query(*context);
+                    turnWitness=DeckCharacterPolicy::NearbyTurnFace(query,point);
+                }
+                if(turnWitness==~0U)
+                {
+                    std::ostringstream ev;ev<<"VEHICLE_TURN_CONTACT_REJECT character="<<context->person.index<<':'<<context->person.serial
+                        <<" face="<<face<<" beforeValid="<<beforeTurn.valid<<" beforeGap="<<beforeTurn.gap
+                        <<" afterValid="<<afterTurn.valid<<" afterGap="<<afterTurn.gap
+                        <<" sameFloor="<<beforeTurn.matches(afterTurn);
+                    Record(ev.str());supportDiagnostic(support);
+                    throw std::runtime_error("rotated private deck does not support group member");
+                }
+                world->collision.requireLive();
+                supportOk=true; // retain original face, feet, path and AI
             }
             if(!supportOk && support.hit && !support._traceWasAborted && IsDeckHostOrChild(world->building,support.hitObject) &&
                 support.position.y<=nextPerson.y+4.0f)
@@ -7356,7 +7588,23 @@ namespace
             // from the next frame's rebuilt index without publishing any pose.
             if(!g_deferredFlight.current(b))
             { g_freeStepQueueBusy=true;g_freeFlight=previousCruise;g_yaw=previousYaw;return false; }
-            DeckGroup::Apply(world,g_deckSteps); committed=true;
+            try { DeckGroup::Apply(world,g_deckSteps); }
+            catch(const DeckCharacterPolicy::RetryTurnContact&)
+            {
+                // Apply rethrows the original signal only after a complete
+                // rollback. A rollback error follows the normal stop path.
+                if(!owner->liveShiftVerified || !owner->liveRigidVerified ||
+                    !owner->sameRotation(b->getOrientation()) ||
+                    !DeckCharacterPolicy::SamePlatformPose(before,PositionOf(b)))
+                    throw std::runtime_error("turn retry pose mismatch");
+                if(!g_turnRetry.take(g_interactionVoyage,owner->shifts))
+                    throw std::runtime_error("turn contact retry limit");
+                g_freeFlight=previousCruise;g_yaw=previousYaw;
+                g_collisionForecastStamp=0;g_collisionForecastFrame=0;
+                Record("VEHICLE_TURN_CONTACT_RETRY committed=0 previousPoseRestored=1");
+                return false;
+            }
+            committed=true;
             g_localMotion.heading.publish();
             g_localMotion.bodyPoints.publish(world.bodyRenderFrame);
             if(world.turning) g_localMotion.bodyAngles.publish();
@@ -7374,6 +7622,20 @@ namespace
                 if(m.feetAnchor.prepared && m.feetAnchor.reused) ++g_flightCosts.anchoredFeet;
                 m.feetAnchor.publish(g_interactionVoyage,m.context->shifts);
                 m.floorContact.publish(m.context->shifts);
+                if(world.turning) m.probeTurn=m.turnWitness!=~0U;
+                if(m.turnWitness!=~0U)
+                {
+                    static DWORD lastReport=0;
+                    const DWORD tick=GetTickCount();
+                    if(!lastReport || static_cast<DWORD>(tick-lastReport)>=1000)
+                    {
+                        lastReport=tick;
+                        std::ostringstream ev;ev<<"VEHICLE_TURN_CONTACT_VERIFIED character="<<m.context->person.index<<':'<<m.context->person.serial
+                            <<" face="<<m.context->character->currentFace<<" nearbyPrimary="<<m.turnWitness
+                            <<" floorSlot="<<m.beforeTurn.slot<<" gap="<<m.beforeTurn.gap<<" committed=1";
+                        Record(ev.str());
+                    }
+                }
                 m.route.points.publish(world.localFrame);
                 g_flightCosts.routeReused+=m.route.points.reused;
                 g_flightCosts.routeWrites+=m.route.writes;
@@ -8824,6 +9086,7 @@ namespace
                 rec.homeX=home?home->coordinates.x:-1; rec.homeZ=home?home->coordinates.y:-1;
                 if(!DeckSave::BuildingRecordValid(rec)) continue;
                 if(savedIndex.add(rec)) s.buildings.push_back(rec);
+                if(cb->getBuildingClass()==BCTYPE_TURRET) ReportDeckGunPose(b,cb,"save");
             }
         }
         // Run the same strict validation used on load before publishing a file.
@@ -9443,6 +9706,7 @@ namespace
             Building* cb=children[ci];
             if(!cb || cb->isDestroyed() || cb->pos.y<VehicleDeckMinY(host)) continue;
             ++auditBuildings;
+            if(cb->getBuildingClass()==BCTYPE_TURRET) ReportDeckGunPose(host,cb,"bind");
             if(cb->usageNodes.count==0) { ++zeroNodes; continue; }
             if(cb->usageNodes.count>128 || cb->usageNodes.count>cb->usageNodes.maxSize ||
                 !ReadableSpan(cb->usageNodes.stuff,cb->usageNodes.count*sizeof(UsageNode*)))
@@ -10850,6 +11114,7 @@ namespace
             g_followRegistry.count || g_loadHoldRegistry.count) return;
         if(!ou->physics || !ou->physics->queuesAreClearMT() || !ou->navmesh || ou->navmesh->isGenerating()) return;
 
+        UpdateDeckGunModels();
         const bool globalMode=GangwayGlobalWalkable();
         if(globalMode)
         {
@@ -11094,7 +11359,7 @@ namespace
         g_window = gui->createWidget<MyGUI::Window>("Kenshi_WindowCX",
             view.width - width - 20, 20, width, height, MyGUI::Align::Default,
             "Window", "FloatingBaseMovementLabWindow");
-        g_window->setCaption(MyGUI::UString(L"悬浮基地 · 移动控制 0.0.46.195"));
+        g_window->setCaption(MyGUI::UString(L"悬浮基地 · 移动控制 0.0.46.204"));
         g_window->setMinSize(width, height);
         g_window->setMaxSize(width, height);
         MyGUI::Widget* client = g_window->getClientWidget();
@@ -11141,7 +11406,7 @@ namespace
         const int auditHeight=view.height>700?600:view.height-40;
         g_auditWindow=gui->createWidget<MyGUI::Window>("Kenshi_WindowCX",20,20,auditWidth,auditHeight,
             MyGUI::Align::Default,"Window","FloatingBasePassengerAuditWindow");
-        g_auditWindow->setCaption(MyGUI::UString(L"乘员检查 · 0.0.46.195"));
+        g_auditWindow->setCaption(MyGUI::UString(L"乘员检查 · 0.0.46.204"));
         g_auditWindow->setMinSize(auditWidth,auditHeight); g_auditWindow->setMaxSize(auditWidth,auditHeight);
         MyGUI::Widget* auditClient=g_auditWindow->getClientWidget();
         MyGUI::EditBox* auditBody=auditClient->createWidgetReal<MyGUI::EditBox>("Kenshi_WordWrapEmpty",
@@ -11937,7 +12202,7 @@ __declspec(dllexport) void startPlugin()
     RotateLogIfLarge();
     NativePlatformMotion::ReadableCallback()=DeckCaptureSpan;
     NativeDeckCharacter::releaseMotionScratch=ReleaseDeckMotionScratch;
-    Record("FloatingBaseMovementLab 0.0.46.195 loaded; shared multiplayer deck navigation, unlimited automatic membership and empty deck; XYZ live translation with atomic group rollback and native locomotion; native preflight required.");
+    Record("FloatingBaseMovementLab 0.0.46.204 loaded; shared multiplayer deck navigation, unlimited automatic membership and empty deck; XYZ live translation with atomic group rollback and native locomotion; native preflight required.");
     const intptr_t titleAddress = ResolveGameMethod(&TitleScreen::_CONSTRUCTOR, "TitleScreen constructor");
     const intptr_t resetAddress = ResolveGameMethod(&PlayerInterface::clearAndReset, "PlayerInterface reset");
     const intptr_t createAddress = ResolveGameMethod(&Building::_NV_createPhysical, "Building createPhysical");
@@ -11995,7 +12260,11 @@ __declspec(dllexport) void startPlugin()
         MatchesCode(usageBase+0x348280,0x28,0x4C33AE39U);
     Record(g_taskBedPoseReady?"DECK_TASK_BED_POSE_READY bed=1 cage=1":"DECK_TASK_BED_POSE_DISABLED native signature mismatch");
     InstallDeckUsageNodeHooks(usageBase);
-    if(g_vehicleLevelReady) NativeDeckCharacter::coherentGround=CoherentDeckGround;
+    if(g_vehicleLevelReady)
+    {
+        NativeDeckCharacter::coherentGround=CoherentDeckGround;
+        NativeDeckCharacter::publicGround=ResolvePublicGround;
+    }
     InstallVehicleDriving();
     InstallVehicleWaterPumpHook();
     InstallVehicleBatteryHook();

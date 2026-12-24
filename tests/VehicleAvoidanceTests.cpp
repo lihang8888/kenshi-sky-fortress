@@ -78,6 +78,54 @@ int main()
         const double cA=fabs(cos(yawA)),sA=fabs(sin(yawA));
         VehicleCollision::Box planARot=Box(19.0*sin(yawA),8,19.0*cos(yawA),538.0*cA+619.0*sA,8,538.0*sA+619.0*cA);
         Check(VehicleCollision::FitSkyDeck(planARot,Vector(),yawA) && fabs(planARot.half.x-538.08)<1e-6 && fabs(planARot.half.z-619.08)<1e-6 && fabs(planARot.yaw-yawA)<1e-9,"Plan A rotated 538x619 deck");
+        for(int deg=0;deg<360;++deg)
+        {
+            const double yaw=deg*3.141592653589793/180.0,c=cos(yaw),s=sin(yaw);
+            VehicleCollision::Box host=Box(-38454,673,-31825,538,8,619);
+            host.yaw=yaw;
+            for(int side=-1;side<=1;side+=2) for(int end=-1;end<=1;end+=2)
+            {
+                const double x=side*240.0,z=end>0?668.0:-837.0,hz=end>0?30:27;
+                VehicleCollision::Box gun=Box(0,0,0,38*fabs(c)+hz*fabs(s),2.5,38*fabs(s)+hz*fabs(c));
+                gun.center=host.center+Vector(c*x+s*z,-50.5,-s*x+c*z);
+                Check(VehicleCollision::FitSkyGunDeck(gun,host.center,yaw) && gun.half.z<hz+.1 &&
+                    gun.half.x<38.1 && gun.yaw==yaw,"gun deck rotated collision bounds");
+                if(end>0)
+                {
+                    VehicleCollision::Box stair=Box(0,0,0,40*fabs(c)+51*fabs(s),37,40*fabs(s)+51*fabs(c));
+                    stair.center=host.center+Vector(c*x+s*587,-21,-s*x+c*587);
+                    Check(VehicleCollision::FitBowStair(stair,host.center,yaw) && stair.half.x<40.1 &&
+                        stair.half.z<51.1 && stair.yaw==yaw,"stair stays inside bow footprint");
+                    stair.center.y+=1;
+                    Check(!VehicleCollision::FitBowStair(stair,host.center,yaw),"foreign stair bounds");
+                }
+                const double step=(43.77-hz)*end;
+                const Vector feet=gun.center+Vector(step*s,2.5,step*c);
+                Check(VehicleCollision::InGunDeckMargin(feet,host,-8.0),"gunner loses floor margin");
+                gun.center.y+=1.0;
+                Check(!VehicleCollision::FitSkyGunDeck(gun,host.center,yaw),"foreign gun deck bounds");
+            }
+        }
+        double stepY=0;
+        Check(VehicleCollision::BowStairY(-240,536,stepY) && stepY==16 &&
+            VehicleCollision::BowStairY(240,581,stepY) && stepY==-16 &&
+            VehicleCollision::BowStairY(240,632,stepY) && stepY==-48 &&
+            !VehicleCollision::BowStairY(281,602,stepY),"recessed bow stair rise and landing");
+        Check(!VehicleCollision::OnGunDeck(-205,680) && !VehicleCollision::OnGunDeck(205,680) &&
+            VehicleCollision::OnGunDeck(275,680),"inner cutback for crossing shots");
+        Check(!VehicleCollision::OnGunDeck(0,-850) && !VehicleCollision::OnGunDeck(240,-863) &&
+            VehicleCollision::OnGunDeck(255,-863),"aft spacing and notch");
+        Check(!VehicleCollision::OnGunDeck(240,693.5) && VehicleCollision::OnGunDeck(240,693.5,0,true) &&
+            VehicleCollision::OnGunDeck(-240,-865.5,0,true),"floating socket vs support");
+        for(int side=-1;side<=1;side+=2) for(int d=-1;d<=1;d+=2)
+        {
+            const double root=d>0?644:-810;
+            Check(VehicleCollision::OnGunDeck(side*266,root+d*55.5,0,true) &&
+                  !VehicleCollision::OnGunDeck(side*266,root+d*53) &&
+                  VehicleCollision::OnGunDeck(side*253,root+d*(d>0?49:54)) &&
+                  VehicleCollision::OnGunDeck(side*266.26,root+d*43.77,-8),
+                  "outer station notch, ridge and gunner clearance");
+        }
         VehicleCollision::Box planABadShift=Box(0,8,0,538,8,619);
         Check(!VehicleCollision::FitSkyDeck(planABadShift,Vector(),0),"Plan A with wrong center must be rejected");
         slab.half.x+=3;

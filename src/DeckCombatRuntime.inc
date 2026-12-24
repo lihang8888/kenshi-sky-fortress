@@ -28,15 +28,31 @@ namespace ShipCombat
             const DeckContext member=NativeDeckCharacter::registry.forCharacter(nav);
             aboard=member && TargetKey(member->person)==TargetKey(c->getHandle());
         }
+        float navY() const
+        { return At<TransientSeeds::Point4>(&nav->position,0).values[1]*10.f; }
         void describe(std::ostream& out,const char* role) const
         {
             if(!who) {out<<" "<<role<<"=none";return;}
             const hand& h=who->getHandle();
             out<<" "<<role<<"="<<h.index<<':'<<h.serial<<" "<<role<<"Deck="<<aboard;
             if(movement) out<<" "<<role<<"Pos="<<movement->getPosition();
-            if(nav) out<<" "<<role<<"NavY="<<At<TransientSeeds::Point4>(&nav->position,0).values[1]*10.f;
+            if(nav) out<<" "<<role<<"NavY="<<navY();
         }
     };
+    bool falseBoarding(const Actor& a,const Actor& b)
+    {
+        if(!a.nav || !b.nav || a.aboard==b.aboard || !g_publicNavExclude.active) return false;
+        const Actor& ground=a.aboard?b:a;
+        const Actor& deck=a.aboard?a:b;
+        const Ogre::Vector3 pos=ground.movement->getPosition();
+        const float y=ground.navY();
+        if(!(pos.y-y>96.f)) return false;
+        DeckAirShadow::Bounds bounds;
+        return g_shipAirShadow.snapshot(bounds) &&
+            DeckCombat::falseBoarding(bounds.splitGround(pos.x,pos.z,pos.y,y),
+                y,deck.navY(),deck.movement->getPosition().y) &&
+            !ground.who->isBeingCarried() && !ground.who->isPlayerCharacter();
+    }
     bool apart(const Actor& a,const Actor& b)
     {
         if(!a.nav || !b.nav || a.aboard==b.aboard) return false;
@@ -53,12 +69,13 @@ namespace ShipCombat
         if(enabled() && combat)
         {
             Actor a(At<Character*>(combat,0x188)),b(At<Character*>(combat,0x290));
-            if(apart(a,b))
+            const bool split=falseBoarding(a,b);
+            if(split || apart(a,b))
             {
                 const LONG n=InterlockedIncrement(&checks);
                 if(sample(n))
                 {
-                    std::ostringstream out;out<<"DECK_COMBAT_RANGE denied="<<n;
+                    std::ostringstream out;out<<"DECK_COMBAT_RANGE denied="<<n<<" split="<<split;
                     a.describe(out,"from");b.describe(out,"to");Record(out.str());
                 }
                 return false;
@@ -78,13 +95,14 @@ namespace ShipCombat
             // getObjectsWithinBox already type-checked every result.
             Actor victim(static_cast<Character*>(target));
             if(!attacker.aboard && !victim.aboard) return false;
-            const bool deny=apart(attacker,victim) &&
-                DeckCombat::outside(victim.movement->getPosition().y,center.y,half.x,half.y,half.z);
+            const bool split=falseBoarding(attacker,victim);
+            const bool deny=split || (apart(attacker,victim) &&
+                DeckCombat::outside(victim.movement->getPosition().y,center.y,half.x,half.y,half.z));
             const LONG n=InterlockedIncrement(deny?&rejected:&contacts);
             if(sample(n))
             {
                 std::ostringstream out;out<<"DECK_COMBAT_BOX blocked="<<deny<<" count="<<n
-                    <<" center="<<center<<" half="<<half;
+                    <<" split="<<split<<" center="<<center<<" half="<<half;
                 attacker.describe(out,"from");victim.describe(out,"to");Record(out.str());
             }
             return deny;

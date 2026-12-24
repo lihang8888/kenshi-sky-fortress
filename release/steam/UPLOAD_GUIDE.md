@@ -13,7 +13,7 @@ powershell -ExecutionPolicy Bypass -File .\build\stage_steam_release.ps1 -Mode S
 ```
 
 该脚本会自动完成：
-1. 校验 `python build\build_vehicle_records.py --check`（确认 `.mod` 二进制记录、42 处挂点及资产存在性一致）；
+1. 校验 `python build\build_vehicle_records.py --check`（确认 `.mod` 二进制记录、28 处挂点及资产存在性一致）；
 2. 将最新编译好的 `FloatingBaseMovementLab.dll` 与白名单资产汇总至 [`release/FloatingBaseMovementLab/`](../FloatingBaseMovementLab/)；
 3. 使用 `dumpbin` 校验 DLL 为 `x64 (8664)` 且导出 `?startPlugin@@YAXXZ`，并与编译产物 SHA-256 完全一致；
 4. 校验 `RE_Kenshi.json` 合法、`settings.ini` 默认关闭 `Diagnostics=0`、`preview_1024.jpg` 为正方形 `< 1 MB` JPEG；

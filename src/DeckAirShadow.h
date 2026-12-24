@@ -88,6 +88,20 @@ namespace DeckAirShadow
             return true;
         }
 
+        // A ground agent can acquire the ship's physical floor while its
+        // public navigation stays on terrain. This only selects a probe.
+        bool splitGround(float x,float z,float movementY,float navY) const
+        {
+            float ignored=0;
+            return movementY-navY>96.0f && hitRoof(x,navY,z,movementY,ignored);
+        }
+
+        bool verifiedLower(float navY,float y,bool hit,bool aborted,bool ship) const
+        {
+            return active && hit && !aborted && !ship && IsFiniteScalar(y) &&
+                IsFiniteScalar(navY) && y<bottomY-2 && std::fabs(y-navY)<=80.0f;
+        }
+
         bool clampProjectLimit(float ox, float oy, float oz, float limitHavok,
             float& outClampedLimit, float& outBottomY) const
         {

@@ -239,7 +239,8 @@ namespace NativeVehicleCollision
                     }
                     const Ogre::Vector3 axis=rotation*Ogre::Vector3::UNIT_Z;
                     const double heading=atan2(axis.x,axis.z);
-                    if(skyDeck && (rotation*Ogre::Vector3::UNIT_Y).y>=0.999999f)
+                    const bool uprightSky=skyDeck && (rotation*Ogre::Vector3::UNIT_Y).y>=0.999999f;
+                    if(uprightSky)
                         VehicleCollision::FitSkyDeck(refs[0].initial,origin,heading);
                     parts.clear();
                     parts.push_back(refs[0].initial);
@@ -253,6 +254,12 @@ namespace NativeVehicleCollision
                         Vector cMin[32],cMax[32];
                         for(size_t i=1;i<refs.size();++i)
                         {
+                            if(uprightSky && (VehicleCollision::FitSkyGunDeck(refs[i].initial,origin,heading) ||
+                                VehicleCollision::FitBowStair(refs[i].initial,origin,heading)))
+                            {
+                                parts.push_back(refs[i].initial);
+                                continue;
+                            }
                             const Vector d=refs[i].initial.center-origin;
                             const double lx=c*d.x-s*d.z,lz=s*d.x+c*d.z;
                             const Vector& hBox=refs[i].initial.half;

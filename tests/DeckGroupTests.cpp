@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <cstddef>
 #include "DeckGroup.h"
+#include "DeckCharacterPolicy.h"
 #include <cstdio>
 struct World
 {
@@ -12,9 +13,9 @@ struct World
 };
 struct Member
 {
-    World& world; int position,validations,restores,original; bool failValidate,failCommit,failRestore;
-    Member(World& w,int p):world(w),position(p),validations(0),restores(0),original(p),failValidate(false),failCommit(false),failRestore(false) {}
-    void validate() { ++validations; if(world.position!=10 || failValidate) throw std::runtime_error("bad support"); }
+    World& world; int position,validations,restores,original; bool failValidate,failCommit,failRestore,needsProbe;
+    Member(World& w,int p):world(w),position(p),validations(0),restores(0),original(p),failValidate(false),failCommit(false),failRestore(false),needsProbe(false) {}
+    void validate() { if(needsProbe) throw DeckCharacterPolicy::RetryTurnContact(); ++validations; if(world.position!=10 || failValidate) throw std::runtime_error("bad support"); }
     void commit() { position+=10; if(failCommit) throw std::runtime_error("commit fault"); }
     void restore() { position=original; ++restores; if(failRestore) throw std::runtime_error("member rollback failed"); }
 private: Member& operator=(const Member&);
@@ -24,6 +25,18 @@ int main()
 {
     try
     {
+        {
+            World test;Member first(test,1),second(test,42);first.original=1;second.original=42;
+            std::vector<Member*> members;members.push_back(&first);members.push_back(&second);
+            second.needsProbe=true;bool retry=false;
+            try { DeckGroup::Apply(test,members); } catch(const DeckCharacterPolicy::RetryTurnContact&) { retry=true; }
+            Check(retry && test.position==0 && test.commits==0 && first.restores==1 && second.restores==1,"retry before full rollback");
+            second.needsProbe=false;DeckGroup::Apply(test,members);
+            Check(test.commits==1 && first.position==11 && second.position==52,"replayed shift twice");
+            test=World();second.needsProbe=true;first.failRestore=true;bool failed=false;
+            try { DeckGroup::Apply(test,members); } catch(const std::runtime_error&) { failed=true; }
+            Check(failed,"unsafe retry on incomplete restore");
+        }
         World world; std::vector<Member*> group;
         Member a(world,1),b(world,5),c(world,9); a.original=1;b.original=5;c.original=9;
         group.push_back(&a);group.push_back(&b);group.push_back(&c);

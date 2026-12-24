@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
+#include "SkyGunDeckDimensions.h"
 #include <cmath>
 #include <cstdlib>
 #include <float.h>
@@ -33,6 +34,72 @@ namespace DeckPlacementSnap
         const double c = std::cos(yaw);
         const double s = std::sin(yaw);
         return PointXZ(centerX + c * localX + s * localZ, centerZ - s * localX + c * localZ);
+    }
+
+    // Local coordinates identify a socket independently of preview order,
+    // the mouse position during batch commit, or the renderer's current origin.
+    inline int GunSocket(double x,double y,double z)
+    {
+        using namespace SkyGunDeck;
+        if(!FiniteDouble(x) || !FiniteDouble(y) || !FiniteDouble(z)) return -1;
+        const bool aft=z<0.0;
+        // Preserve the original slot IDs. Bits 0, 1, 2 select starboard, aft and outboard.
+        const double outboard=std::fabs(x)-Offset;
+        const bool outer=outboard>Spacing*0.5;
+        const double dz=z-(aft?AftRoot-Mount:BowRoot+Mount+(outer?BowStagger:0.0));
+        const double dx=outboard-(outer?Spacing:0.0),dy=y-((aft?AftY:BowY)+MountLift);
+        if(dx*dx+dy*dy+dz*dz>0.5*0.5) return -1;
+        return (outer?4:0)+(aft?2:0)+(x>0.0?1:0);
+    }
+
+    // The factory receives terrain-relative Y and can run after the preview
+    // disappears. Match only horizontal coordinates against a live socket.
+    inline bool GunCommitMatch(int slot,int liveSlot,double dx,double dz)
+    {
+        return slot>=0 && slot<SkyGunDeck::SocketCount && liveSlot==slot && dx*dx+dz*dz<=0.25;
+    }
+
+    // Positive X pitch points +Z down. Yaw the whole frame for the stern,
+    // including the pitch axis, so a rear mount never points upward.
+    struct GunRotation
+    {
+        double w,x,y,z;
+        explicit GunRotation(int slot)
+        {
+            using namespace SkyGunDeck;
+            const bool aft=(slot&2)!=0;
+            w=aft?0:PitchCosHalf;x=aft?0:PitchSinHalf;
+            y=aft?PitchCosHalf:0;z=aft?-PitchSinHalf:0;
+        }
+    };
+
+    inline bool GunPoseValid(int socket,double x,double y,double z,
+        double qw,double qx,double qy,double qz,bool attached)
+    {
+        if(!attached || socket<0 || GunSocket(x,y,z)!=socket) return false;
+        const GunRotation expected(socket);
+        const double norm=qw*qw+qx*qx+qy*qy+qz*qz;
+        const double dot=qw*expected.w+qx*expected.x+qy*expected.y+qz*expected.z;
+        return norm>0.99 && norm<1.01 && dot*dot>0.9999*norm;
+    }
+
+    // Old level turrets can occupy the same XZ without matching the new
+    // socket elevation. Reserve them, but never use them for new placement.
+    inline int OccupiedGunSocket(double x,double y,double z)
+    {
+        const int slot=GunSocket(x,y,z);
+        if(slot>=0) return slot;
+        const int legacy=GunSocket(x,y-1.1+SkyGunDeck::MountLift,z);
+        return legacy<4?legacy:-1;
+    }
+
+    // A second live preview on the same host may not take a reserved socket.
+    template<class Map,class Preview,class Host>
+    bool GunSocketBusy(const Map& previews,Preview self,Host host,int socket)
+    {
+        for(typename Map::const_iterator it=previews.begin();it!=previews.end();++it)
+            if(it->first!=self && it->second.slot==socket && it->second.owner()==host) return true;
+        return false;
     }
 
     inline bool ClampToDeckEdgeXZ(

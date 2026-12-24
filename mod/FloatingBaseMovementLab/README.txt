@@ -1,4 +1,4 @@
-﻿FloatingBaseMovementLab (Sky Fortress / 浮空基地) 0.0.46.195
+﻿FloatingBaseMovementLab (Sky Fortress / 浮空基地) 0.0.46.204
 For Steam Kenshi 1.0.65 (64-bit) + RE_Kenshi 0.3.5
 
 ========================================================================
@@ -24,11 +24,19 @@ For Steam Kenshi 1.0.65 (64-bit) + RE_Kenshi 0.3.5
 ========================================================================
 All items are unlocked on starting tech with low build-material costs so
 you can build and test right away:
-- Sky Fortress (巨型浮空基地, 10 materials): 80m x 96m flat deck with a
+- Sky Fortress (巨型浮空基地, 10 materials): 80m x 96m main deck with a
   lower stern gallery, twin walkways/stairs, 20 downward hull searchlight
-  mounts (16 sloped belly + 4 lower stern), and 22 edge-flush turret
-  mounts (18 main deck + 4 lower stern). Automatically spawns raised 2m
-  above the highest terrain under its footprint.
+  mounts (16 sloped belly + 4 lower stern), and eight turret mounts.
+  Take the recessed bow stairs down to the four forward mounts.
+  Four face aft on the lower gallery. Each platform holds two guns.
+  Bow rails are decorative. Keep the stair entrances clear.
+  Older saves may need two bow lights and any buildings over the stairs moved.
+  Aim at the outer lip and wait for the preview to snap before confirming.
+  All eight mounts tilt 15 degrees down and out. Leave the approach
+  behind each mount clear. Rebuild existing level guns to use the tilt.
+  The ship spawns 2m above the highest terrain under its footprint.
+  Load older saves in a separate slot. Turrets on retired mounts
+  may need to be dismantled and rebuilt.
 - Gangway Winch (舷梯绞盘台, 2 materials): Place near any deck edge or
   hull envelope to deploy/retract a 54-deg boarding ramp bridging deck
   and terrain.

@@ -26,6 +26,21 @@ int main()
 {
     const float nanVal = std::numeric_limits<float>::quiet_NaN();
 
+    DeckAirShadow::Bounds ship;
+    ship.active=true;ship.centerX=53187.7f;ship.centerZ=-92378.2f;
+    ship.halfX=912;ship.halfZ=890;ship.bottomY=1318.01f;
+    Require(ship.splitGround(53858.7f,-92695.8f,1347,1060.75f),"203 ground agent at gun");
+    Require(ship.splitGround(53772.5f,-92664,1357.93f,1052.5f),"203 ground agent near stairs");
+    Require(!ship.splitGround(53858.7f,-92695.8f,1347,1346.93f),"normal walking");
+    Require(!ship.splitGround(53858.7f,-92695.8f,1113,1060.75f),"terrain under ship");
+    Require(!ship.splitGround(51858.7f,-92695.8f,1347,1060.75f),"outside hull");
+    Require(ship.verifiedLower(1060.75f,1113.76f,true,false,false),"ground trace under hull");
+    Require(!ship.verifiedLower(1060.75f,1113.76f,true,false,true) &&
+            !ship.verifiedLower(1060.75f,1113.76f,true,true,false) &&
+            !ship.verifiedLower(1060.75f,1113.76f,false,false,false) &&
+            !ship.verifiedLower(1060.75f,1347,true,false,false),"unverified ground");
+    ship.active=false;
+    Require(!ship.splitGround(53858.7f,-92695.8f,1347,1060.75f),"disabled shadow");
     // 1. Exact SkyFortress_Rescue_4637 ship pose (heading = -176.06 deg) with outboard deck buildings
     const float px = -36792.43359375f;
     const float py = 1129.2012939453125f;

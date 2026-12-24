@@ -132,17 +132,19 @@ namespace NativeDeckCharacter
         Ogre::Quaternion initialPlatformRotation;
         unsigned int shifts,requests,accepted,rejected,updates,queries,staleMessages;
         unsigned int pathMeasured,lastRejectionLog,suppressedRejections,lastAcceptedLog,lastPlayerOrderLog;
+        bool edgeReported,edgeSuccess;
+        DWORD lastEdgeReport;
         double distance,pathTotalMs,pathMaxMs;
         Context(intptr_t base,void* mesh,const Vector& origin,const hand& target,const Vector& position,const Ogre::Quaternion& rotation,const hand& passenger)
             : shared(new SharedDeck(base,mesh,origin)),api(shared->api),deck(shared->deck),proxy(shared->proxy),mutex(shared->mutex),
             platform(target),person(passenger),platformPosition(position),platformRotation(rotation),character(NULL),liveShiftVerified(false),liveRigidVerified(false),actorPoseVerified(false),
-            interiorIdentity(NULL),initialPlatformPosition(position),initialDeckOrigin(deck.origin()),initialPlatformRotation(rotation),shifts(0),requests(0),accepted(0),rejected(0),updates(0),queries(0),staleMessages(0),pathMeasured(0),lastRejectionLog(0),suppressedRejections(0),lastAcceptedLog(0),lastPlayerOrderLog(0),distance(0),pathTotalMs(0),pathMaxMs(0) {}
+            interiorIdentity(NULL),initialPlatformPosition(position),initialDeckOrigin(deck.origin()),initialPlatformRotation(rotation),shifts(0),requests(0),accepted(0),rejected(0),updates(0),queries(0),staleMessages(0),pathMeasured(0),lastRejectionLog(0),suppressedRejections(0),lastAcceptedLog(0),lastPlayerOrderLog(0),edgeReported(false),edgeSuccess(false),lastEdgeReport(0),distance(0),pathTotalMs(0),pathMaxMs(0) {}
         Context(const boost::shared_ptr<Context>& group,const hand& passenger)
             : shared(group->shared),api(shared->api),deck(shared->deck),proxy(shared->proxy),mutex(shared->mutex),
             platform(group->platform),person(passenger),platformPosition(group->platformPosition),platformRotation(group->platformRotation),character(NULL),
             liveShiftVerified(group->liveShiftVerified),liveRigidVerified(group->liveRigidVerified),actorPoseVerified(group->actorPoseVerified),interiorEvidence(group->interiorEvidence),interiorIdentity(group->interiorIdentity),
             initialPlatformPosition(group->initialPlatformPosition),initialDeckOrigin(group->initialDeckOrigin),initialPlatformRotation(group->initialPlatformRotation),shifts(group->shifts),
-            requests(0),accepted(0),rejected(0),updates(0),queries(0),staleMessages(0),pathMeasured(0),lastRejectionLog(0),suppressedRejections(0),lastAcceptedLog(0),lastPlayerOrderLog(0),distance(0),pathTotalMs(0),pathMaxMs(0) {}
+            requests(0),accepted(0),rejected(0),updates(0),queries(0),staleMessages(0),pathMeasured(0),lastRejectionLog(0),suppressedRejections(0),lastAcceptedLog(0),lastPlayerOrderLog(0),edgeReported(false),edgeSuccess(false),lastEdgeReport(0),distance(0),pathTotalMs(0),pathMaxMs(0) {}
         bool sameRotation(const Ogre::Quaternion& rotation) const
         {
             const double dot=platformRotation.w*rotation.w+platformRotation.x*rotation.x+
@@ -768,6 +770,7 @@ namespace NativeDeckCharacter
     }
     static bool (*groundOriginal)(CharMovement*)=NULL;
     static bool (*coherentGround)(Context&,CharMovement*)=NULL;
+    static bool (*publicGround)(CharMovement*,const char*)=NULL;
     inline bool Ground(CharMovement* m)
     {
         CharacterScope scope(m->havokCharacter);
@@ -777,6 +780,7 @@ namespace NativeDeckCharacter
             try { return coherentGround(*current,m) || native; }
             catch(const std::exception&) { return native; }
         }
+        if(!current && publicGround && publicGround(m,"ground")) return true;
         return native;
     }
     static void (*shutdownOriginal)(NavMesh*)=NULL;

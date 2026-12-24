@@ -15,6 +15,7 @@ from build_flat_deck_model import (
     verify_closed_manifold,
 )
 import sys
+import sky_gun_decks as guns
 
 tau = 2 * pi
 parts = defaultdict(list)
@@ -131,11 +132,37 @@ def plan(x, y, z, k=42):
 def hull():
     profiles = [(538, 12, 638), (542, 2, 642), (542, -38, 642), (510, -62, 610), (466, -82, 566)]
     A = plan(*profiles[0])
-    cap(H, A, (0, 1, 0))
+    # Leave the bow open at the two stairs, including the top skin
+    # hidden just below SkyFortress.mesh and the sloping forward armor.
+    inner, outer = guns.OFFSET - guns.STAIR_HALF, guns.OFFSET + guns.STAIR_HALF
+    spans = [(-496, -outer), (-inner, inner), (outer, 496)]
+    entry = guns.BOW_ENTRY
+    cap(H, [(538,12,entry), (-538,12,entry)] + A[3:7], (0,1,0))
+    for a,b in spans:
+        quad(H,(a,12,entry),(b,12,entry),(b,12,638),(a,12,638),(0,1,0))
+    for side in (-1,1):
+        cap(H,[(side*x,12,z) for x,z in [(496,entry),(538,entry),(538,596),(496,638)]],(0,1,0))
     for j, p in enumerate(profiles[1:]):
         B = plan(*p)
-        loft([I, H, R, H][j], A, B, (0, (p[1] + profiles[j][1]) / 2, 0))
+        material = [I, H, R, H][j]
+        center = (0, (p[1] + profiles[j][1]) / 2, 0)
+        for k in range(len(A)):
+            n = (k+1)%len(A)
+            if k == 0 and j < 3:
+                for a,b in spans:
+                    def edge(x, ring):
+                        return ((ring[0] if x>0 else ring[1]) if abs(x)==496 else (x,*ring[0][1:]))
+                    quad(material,edge(a,A),edge(b,A),edge(b,B),edge(a,B),(0,0,1))
+            else:
+                quad(material,A[k],A[n],B[n],B[k],sub(A[k],center))
         A = B
+    for side in (-1,1):
+        x = side*guns.OFFSET
+        for flank in (-1,1):
+            rx = x+flank*guns.STAIR_HALF
+            cap(I,[(rx,y,z) for y,z in [(12,entry),(12,638),(2,642),(-38,642),(-62,610),(-62,entry)]],
+                (-flank,0,0))
+        box(I,x,-58,574,80,8,72)
     cap(I, A, (0, -1, 0))
     for side in (-1, 1):
         for i in range(-6, 7):
@@ -145,9 +172,12 @@ def hull():
             box(R, side * 539, -7, z + 19, 12, 6, 20)
         for i in range(-5, 6):
             x = i * 88
+            if side>0 and abs(abs(x)-guns.OFFSET)<guns.STAIR_HALF+48:
+                continue
             box(I, x, -18, side * 642, 9, 45, 7)
             # Keep twin stern stair portals at x=+-335 (z=-619, y=13) completely clear of curb plates
-            if not (side == -1 and abs(abs(x) - 335) < 55):
+            if not (side == -1 and abs(abs(x) - 335) < 55) and not (
+                    side == 1 and abs(abs(x) - guns.OFFSET) < guns.HALF_WIDTH + 30):
                 box(I, x, 13, side * 619, 60, 3, 15)
             box(H if i % 3 else R, x + side * 16, -17, side * 644, 63 - 3 * (i % 4), 29 + (i % 4) * 2, 4)
             for q in (-1, 1):
@@ -259,12 +289,17 @@ def sack(side):
 
 
 def wasteland_details():
+    # Route the bumper clear of the two bow firing cones. Anchor each
+    # cut end on a vertical plate outside the width of the walkway.
+    inner = guns.OFFSET - guns.HALF_WIDTH - 10
+    outer = guns.OFFSET + guns.HALF_WIDTH + 10
     for y_bar in (-24, -6):
-        cyl(I, (-455, y_bar, 666), (455, y_bar, 666), 4.2, 8)
+        cyl(I, (-inner, y_bar, 666), (inner, y_bar, 666), 4.2, 8)
         for side in (-1, 1):
+            cyl(I, (side * outer, y_bar, 666), (side * 455, y_bar, 666), 4.2, 8)
             cyl(I, (side * 455, y_bar, 666), (side * 536, y_bar, 602), 4.2, 8)
-    for x in (-360, -240, -120, 0, 120, 240, 360):
-        box(SH if abs(x) % 240 == 0 else R, x, -16, 668, 14, 42, 8)
+    for x in (-360, -outer, -inner, -120, 0, 120, inner, outer, 360):
+        box(SH if abs(x) in (inner, outer, 0) else R, x, -16, 668, 14, 42, 8)
         beam(I, (x, -28, 642), (x, -28, 668), 6, 6)
         beam(I, (x, -4, 642), (x, -4, 668), 6, 6)
     for side in (-1, 1):
@@ -688,6 +723,109 @@ def facility_meshes():
     box(wdet, 28.0, 15.0, -4.9, 4.4, 4.4, 1.2)
 
 
+def gun_deck_tris(cx, root, floor, d):
+    # One closed actor per deck, flush with the adjacent floor. The lower
+    # front edge retreats 6 units, including along the sloped notch sides.
+    tris = []
+    side = 1 if cx>0 else -1
+    inner = [-guns.CUT_START] if d>0 else [-guns.SHOULDER, -guns.NOTCH]
+    xs = sorted(side*u for u in [-guns.HALF_WIDTH, *inner, guns.NOTCH, guns.SHOULDER,
+                                 guns.SPACING-guns.NOTCH, guns.SPACING+guns.NOTCH, guns.HALF_WIDTH])
+    def section(x):
+        y = floor - guns.THICKNESS
+        end = root + d * guns.lip(x,cx,d)
+        return ((cx+x, floor, root), (cx+x, floor, end),
+                (cx+x, y, end-6*d), (cx+x, y, root))
+    for a, b in zip(xs, xs[1:]):
+        left, right = section(a), section(b)
+        for i, normal in enumerate(((0, 1, 0), (0, 0, d), (0, -1, 0), (0, 0, -d))):
+            j = (i+1) % 4
+            emit_quad(tris, left[i], right[i], right[j], left[j], normal)
+    for side in (-1, 1):
+        emit_quad(tris, *section(side * guns.HALF_WIDTH), (side, 0, 0))
+    verify_closed_manifold(tris, 95.0)
+    return tris
+
+
+def bow_stair_meshes(x, root, floor):
+    lg, la, lc = "LowerGallery", "LowerAccent", "LowerCopper"
+    side = 1 if x>0 else -1
+    start, end = guns.BOW_ENTRY, guns.BOW_LANDING
+    rise, run = guns.ENTRY_Y - floor, end - start
+    box(lg,x,floor-5,(root+end)/2,80,10,root-end)
+    # Shallow risers with copper nosings. Navigation uses a continuous slab.
+    for n in range(15):
+        z = start+run*(n+.5)/15
+        y = guns.ENTRY_Y-rise*(n+.5)/15
+        box(lg,x,y-5,z,80,10,run/15)
+        box(lc,x,y+.12,z+2,72,.28,1.1)
+    for u in (-37,37):
+        beam(lg,(x+u,10,start),(x+u,floor-6,end),5,8)
+        for height,material,w in [(14,la,2.6),(7,lc,1.7)]:
+            beam(material,(x+u,guns.ENTRY_Y+height,start),(x+u,floor+height,end),w,w)
+        for t in (0,.25,.5,.75,1):
+            box(lg,x+u,guns.ENTRY_Y+6-rise*t,start+run*t,2.2,17,2.2)
+        # Guard the high deck edge, without crossing the entry.
+        rx = x+u*43/37
+        box(la,rx,28,584,3,2.6,96)
+        for z in (537,584,631):
+            box(lg,rx,20,z,3,16,3)
+    beam(lg,(x+side*32,floor-4,root-10),(x+side*34,floor-4,root+44),5,5)
+    box(la,x+side*35,floor+.3,root+26+guns.BOW_STAGGER/2,4,.65,51+guns.BOW_STAGGER)
+    box(la,x-side*35,floor+.3,root+13,4,.65,26)
+    for t in (5,15,25,35,45):
+        box(lc,x+side*35,floor+.65,root+t,4.15,.3,2)
+        if t<25:
+            box(lc,x-side*35,floor+.65,root+t,4.15,.3,2)
+    beam(lc,(x-side*9,floor+.3,root+50),(x-side*35,floor+.3,root+30),1.8,.65)
+    def guide(u):
+        return (x+side*u, floor+.3, root+guns.lip(side*u,x,1)-1.6)
+    beam(lc,guide(guns.SHOULDER-3.5),guide(guns.SHOULDER+3.5),1.8,.5)
+    bow_gun_rails(x, root, floor)
+
+
+def bow_gun_rails(x, root, floor):
+    """Visual continuation of the stair rails. Both firing lanes stay open."""
+    side = 1 if x>0 else -1
+    for path in ([(37, guns.BOW_LANDING-root), (36.5,0), (36.5,27), (36.5,48+guns.BOW_STAGGER)],
+                 [(-37, guns.BOW_LANDING-root), (-36,0), (-36,27), (-24,37), (-12,46)]):
+        for (u,z), (v,w) in zip(path, path[1:]):
+            for height, material, width in ((14,"LowerAccent",1.8),(7,"LowerCopper",1.2)):
+                beam(material,(x+side*u,floor+height,root+z),
+                     (x+side*v,floor+height,root+w),width)
+            box("LowerGallery",x+side*v,floor+7,root+w,2,14,2)
+            box("LowerCopper",x+side*v,floor+14,root+w,2.2,2,2.2)
+
+
+def gun_mount_brackets(cx, root, floor, d):
+    """Visual-only fork. Keep the centre and underside of the socket open."""
+    lg, la, lc = "LowerGallery", "LowerAccent", "LowerCopper"
+    socket = root + d * guns.MOUNT
+    # Distances run back from the socket towards the deck. A shallow
+    # tapered web joins each side of the pedestal to the bevel of the lip.
+    def point(offset, back, height):
+        return (cx+offset, floor+height, socket-d*back)
+
+    def cheek(side, material, offset, width, profile):
+        a = [point(side*offset, z, h) for z,h in profile]
+        b = [point(side*(offset+width), z, h) for z,h in profile]
+        center = tuple(sum(axis)/len(axis) for axis in zip(*(a+b)))
+        loft(material, a, b, center)
+        cap(material, a, (-side,0,0))
+        cap(material, b, (side,0,0))
+
+    for side in (-1,1):
+        cheek(side, lg, 1.52, 1.45, [(8,-.04),(3.35,-.04),(1.35,-1.06),
+                                    (1.35,-2.04),(2.12,-2.55),(8,-3.06)])
+        cheek(side, la, 2.94, .24, [(7.7,-.43),(4,-.43),(1.65,-1.24),
+                                    (1.65,-1.86),(2.32,-2.28),(7.7,-2.72)])
+        cyl(lc, point(side*3.13,2.6,-1.54), point(side*3.39,2.6,-1.54), .39, 8)
+        # Short flush strap and a pair of fasteners on the deck.
+        box(lg, *point(side*2.25,5.55,.025), 1.50,.19,4.46)
+        for back in (4.12,6.96):
+            cyl(lc, point(side*2.25,back,.09), point(side*2.25,back,.2), .29, 6)
+
+
 def lower_gallery_meshes():
     # Protruding Stern Engineering Platform cleanly aft of solid hull transom (z in [-810, -646], y = -48).
     # NO under-deck cutout: twin stern stairs bridge cleanly over y=+12 lip at z=-600..-648 then descend to y=-48.
@@ -718,10 +856,36 @@ def lower_gallery_meshes():
         box(lc, sx * 416.0, -41.5, -728.0, 2.2, 2.0, 160.0)
         for kz in (-802.0, -748.0, -694.0, -650.0):
             box(lg, sx * 416.0, -41.5, kz, 3.2, 13.5, 3.2)
-    box(la, 0.0, -35.5, -806.0, 834.0, 2.8, 3.0)
-    box(lc, 0.0, -41.5, -806.0, 834.0, 2.0, 2.2)
-    for kx in range(-380, 400, 68):
-        box(lg, kx + 0.0, -41.5, -806.0, 3.2, 13.5, 3.2)
+    # Break the aft railing at both walkways. All trim stays out of the notch.
+    inner = guns.OFFSET - guns.HALF_WIDTH - 2
+    outer = guns.OFFSET + guns.HALF_WIDTH + 2
+    for a, b in ((-417, -outer), (-inner, inner), (outer, 417)):
+        box(la, (a+b)/2, -35.5, -806.0, b-a, 2.8, 3.0)
+        box(lc, (a+b)/2, -41.5, -806.0, b-a, 2.0, 2.2)
+        count = int((b-a)/68) + 1
+        for i in range(count+1):
+            box(lg, a + (b-a)*i/count, -41.5, -806.0, 3.2, 13.5, 3.2)
+
+    for _, cx, root, floor, d in guns.SOCKETS:
+        gun_mount_brackets(cx, root, floor, d)
+    for _, cx, root, floor, d in guns.DECKS:
+        parts[lg].extend(gun_deck_tris(cx, root, floor, d))
+        if d>0:
+            bow_stair_meshes(cx, root, floor)
+            continue
+        for side in (-1, 1):
+            x = cx + side * (guns.HALF_WIDTH - 3)
+            if d < 0:
+                # The gallery slab is only 10 units thick. Tie the lower
+                # end of the diagonal brace back into its underside.
+                box(lg, x, floor-14, root-4*d, 5.0, 13.0, 7.0)
+            beam(lg, (x, floor-19, root-3*d), (x, floor-5, root+36*d), 4.0, 5.0)
+            box(la, x, floor+0.2, root+26*d, 4.0, 0.6, 51.0)
+            for t in (5, 15, 25, 35, 45):
+                box(lc, x, floor+0.6, root+t*d, 4.1, 0.35, 2.0)
+            # Paired brass guides indicate the suspended socket.
+            guide = guns.SPACING/2 if cx*side>0 else 18
+            box(lc, cx+side*guide, floor+0.1, root+51*d, 7.0, 0.4, 2.0)
 
     # Central main-deck stern safety rail (z = -602, x in [-292, +292]) leaving x=+-335 portals open
     box(la, 0.0, 28.5, -602.0, 580.0, 2.8, 2.8)
@@ -792,6 +956,19 @@ def stair_ramp_tris(x0, x1):
         (-648.0, 16.0, 6.0),
         (-596.0, 16.0, 6.0),
     ]
+    return ramp_tris(x0,x1,stations)
+
+
+def bow_stair_tris(cx, root, floor):
+    start, end = guns.BOW_ENTRY, guns.BOW_LANDING
+    steps = [(start+(end-start)*t, guns.ENTRY_Y+(floor-guns.ENTRY_Y)*t) for t in (0,.25,.5,.75,1)]
+    steps.append((root,floor))
+    tris = ramp_tris(cx-guns.STAIR_HALF,cx+guns.STAIR_HALF,[(z,y,y-10) for z,y in steps])
+    verify_closed_manifold(tris,95)
+    return tris
+
+
+def ramp_tris(x0,x1,stations):
     tris = []
     for i in range(len(stations) - 1):
         za, yta, yba = stations[i]
@@ -835,6 +1012,8 @@ def facility_col_files():
             ("LowerGallery_Deck", deck_tris),
             ("LowerGallery_StairPort", port_tris),
             ("LowerGallery_StairStarboard", stbd_tris),
+            *((name, gun_deck_tris(*pose)) for name, *pose in guns.DECKS),
+            *((name+"_stair", bow_stair_tris(x,z,y)) for name,x,z,y,d in guns.DECKS if d>0),
         ],
     )
     return out

@@ -2,6 +2,7 @@
 #include "DeckPlacementSnap.h"
 #include "VehicleCollision.h"
 #include <cstdio>
+#include <map>
 #include <limits>
 #include <stdexcept>
 
@@ -13,10 +14,70 @@ static void Check(bool value, const char* message)
         throw std::runtime_error(message);
 }
 
+struct GunRecord
+{
+    int ship,slot;
+    GunRecord(int id=0,int s=-1):ship(id),slot(s) {}
+    int owner() const {return ship;}
+};
+static void TestGunBatch()
+{
+    const double old[][3]={{-243.14,16,692.08},{231.13,16,690.65},
+                           {-306.54,16,-825.86},{156.42,16,-830.60}};
+    for(int i=0;i<4;++i)
+        Check(GunSocket(old[i][0],old[i][1],old[i][2])<0,"accepted 198 misplaced turret");
+    std::map<int,GunRecord> previews;
+    for(int i=0;i<8;++i)
+    {
+        Check(!GunSocketBusy(previews,i,7,i),"unused slot refused");
+        previews[i]=GunRecord(7,i);
+        Check(!GunSocketBusy(previews,i,7,i) && GunSocketBusy(previews,9,7,i) &&
+              !GunSocketBusy(previews,9,8,i),"preview reservation identity");
+    }
+    MountNodeCandidate twins[2]={{240,0,500},{266,0,500}};
+    Check(PickMountNodeAlongRay(241,0,0,0,0,1,twins,2,5000)==0 &&
+          PickMountNodeAlongRay(265,0,0,0,0,1,twins,2,5000)==1,"adjacent gun selection");
+    const int order[]={6,2,0,5,3,4,7,1};
+    for(int degree=0;degree<360;++degree) for(int j=0;j<8;++j)
+    {
+        const int i=order[j];
+        const double yaw=degree*3.141592653589793/180.0;
+        const bool aft=(i&2)!=0;
+        const double x=((i&1)?1:-1)*(i>=4?266.0:240.0),z=aft?-865.5:(i>=4?699.5:693.5);
+        const double y=-48+SkyGunDeck::MountLift,dir=aft?-1.0:1.0;
+        const GunRotation q(i);
+        const double cy=cos(yaw*0.5),sy=sin(yaw*0.5);
+        const float ww=float(cy*q.w-sy*q.y),wx=float(cy*q.x+sy*q.z);
+        const float wy=float(cy*q.y+sy*q.w),wz=float(cy*q.z-sy*q.x);
+        const double a=cy*ww+sy*wy,b=cy*wx-sy*wz,c=cy*wy-sy*ww,d=cy*wz+sy*wx;
+        const double tilt=15*3.141592653589793/180;
+        Check(fabs(2*(c*d-a*b)+sin(tilt))<1e-5 &&
+              fabs(1-2*(b*b+c*c)-dir*cos(tilt))<1e-5,"wrong outboard pitch");
+        const PointXZ w=LocalToWorldXZ(53187.6914,-92378.17969,yaw,x,z);
+        const PointXZ p=WorldToLocalXZ(53187.6914,-92378.17969,yaw,float(w.x),float(w.z));
+        Check(GunPoseValid(previews[i].slot,p.x,y,p.z,a,b,c,d,true) &&
+              GunPoseValid(i,p.x,y,p.z,-a,-b,-c,-d,true),"mixed turret batch");
+        Check(OccupiedGunSocket(p.x,-46.9,p.z)==(i<4?i:-1) && GunSocket(p.x,-46.9,p.z)==-1,
+              "legacy turret reserves slot but cannot snap");
+        Check(GunCommitMatch(i,GunSocket(p.x,y,p.z),float(w.x)-w.x,float(w.z)-w.z) &&
+              !GunCommitMatch(i,-1,0,0) && !GunCommitMatch(i,i^1,0,0) && !GunCommitMatch(i,i,.45,.45),
+              "frozen gun confirmation after preview release");
+        Check(!GunPoseValid(i,p.x,16,p.z,a,b,c,d,true) && !GunPoseValid(i,p.x,y,p.z,a,-b,c,-d,true) &&
+            !GunPoseValid(i,p.x,y,p.z,a,b,c,d,false) && !GunPoseValid(i^1,p.x,y,p.z,a,b,c,d,true) &&
+            !GunPoseValid(i,p.x,y,p.z,aft?0:1,0,aft?1:0,0,true),
+            "bad elevation, facing, attachment or wrong preview");
+    }
+    previews.erase(2);
+    Check(!GunSocketBusy(previews,9,7,2) && GunSocketBusy(previews,9,7,6),"release only cancelled slot");
+    Check(GunSocket(240,std::numeric_limits<double>::infinity(),693.5)==-1,"non-finite socket");
+    std::puts("PASS gun sockets: logged misplaced batch, 360 headings x 4, reservations, release and facing");
+}
+
 int main()
 {
     try
     {
+        TestGunBatch();
         // 1. WorldToLocalXZ / LocalToWorldXZ round-trip and agreement with VehicleCollision::InPartMargin.
         const double yaws[4] = { 0.0, 0.7853981633974483, -1.2, 3.1415926535897932 };
         const double cx = -2842.5;

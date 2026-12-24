@@ -1,14 +1,14 @@
 {
   "modName": "FloatingBaseMovementLab",
-  "version": "0.0.46.195",
-  "generatedAt": "2026-12-24T01:22:16.3190321+08:00",
+  "version": "0.0.46.204",
+  "generatedAt": "2026-12-24T19:55:21.4749392+08:00",
   "fileCount": 59,
-  "totalBytes": 18507125.0,
-  "totalMB": 17.65,
+  "totalBytes": 19557526.0,
+  "totalMB": 18.65,
   "zipArchive": {
-    "file": "FloatingBaseMovementLab-0.0.46.195.zip",
-    "bytes": 4944511,
-    "sha256": "888B87BAD68FBFBE3A7F93851E96D3DC9656CDB3888F79149B252FA579695BD9"
+    "file": "FloatingBaseMovementLab-0.0.46.204.zip",
+    "bytes": 5084015,
+    "sha256": "80D5BDE47ABDFE48ADF0ED250822F497AA0CC48B25A5AFF73637C9E1E3852628"
   },
   "previewImage": {
     "file": "preview_1024.jpg",
@@ -19,8 +19,8 @@
   "files": [
     {
       "path": "操作说明.txt",
-      "bytes": 5710,
-      "sha256": "6BEF863EDB81D28A23954A164375522D385D34B743FD60B36B84F13E917D5902"
+      "bytes": 6215,
+      "sha256": "938902405AC100F26677D63F7CFCDAE81D5E7E015AE88D5E8FAD3E0CC9D8531D"
     },
     {
       "path": "buildings/SkyFortress/FBSkyAnchor.mesh",
@@ -104,28 +104,28 @@
     },
     {
       "path": "buildings/SkyFortress/FBSkyKeelIron.mesh",
-      "bytes": 2638797,
-      "sha256": "54BBA831FF6BA1CD25FD75B78D783BF6508D0E11E2BCEB921387A4336B5BBD9B"
+      "bytes": 2634045,
+      "sha256": "BA32E1B9087AEDC0A4132786B5D082F7CFB7717D6FDA95476AAC8D782645A201"
     },
     {
       "path": "buildings/SkyFortress/FBSkyLowerAccent.mesh",
-      "bytes": 38268,
-      "sha256": "166E11AB615DF1879222EC73A05A548F25ECF78CA7DDA76F4BC8C1B3420860D5"
+      "bytes": 177660,
+      "sha256": "D453D959CDA7343056C68516292EFF1FE5D84349684ED683C39675ED6A37A54A"
     },
     {
       "path": "buildings/SkyFortress/FBSkyLowerCopper.mesh",
-      "bytes": 38268,
-      "sha256": "AC5241EF638BD5F61E039F316319DD02A3476E7C2D8BDB5144B37A2EA621A3B4"
+      "bytes": 505548,
+      "sha256": "0CACFC69BF4F0CEE10FCB6886DB76B0DE134272E0687FEBDB54C51F7F8B4BDBD"
     },
     {
       "path": "buildings/SkyFortress/FBSkyLowerGallery_COL.xml",
-      "bytes": 6204,
-      "sha256": "2D6EF36C764E34649918A888DDB5892E3D01AE7CE885E96EF23A69CA1599D009"
+      "bytes": 13362,
+      "sha256": "740F6960C8F87EC504251804B3D0C056A2CA649F1D0FED8837A25891CF5EB387"
     },
     {
       "path": "buildings/SkyFortress/FBSkyLowerGallery.mesh",
-      "bytes": 304381,
-      "sha256": "2EB025AE92306D3DAF1246E2D9E2CA21CE6C3F8B230A94908B08C57D9F924ED8"
+      "bytes": 675829,
+      "sha256": "6EF5F850FE8345DC7361CC5EFA83E72F42AE989E727403191560465E5DEB9B5A"
     },
     {
       "path": "buildings/SkyFortress/FBSkyMast.mesh",
@@ -134,8 +134,8 @@
     },
     {
       "path": "buildings/SkyFortress/FBSkyOxide.mesh",
-      "bytes": 413670,
-      "sha256": "6C3AB2CC4588C9F18C511FAB822284AFBCE6E3FA03FB140E2A80D8D9CD02DD89"
+      "bytes": 409710,
+      "sha256": "05F948A267FD767210EC332B1B9E52133A01E8044018D232B57FA83E6D216365"
     },
     {
       "path": "buildings/SkyFortress/FBSkyPatch.mesh",
@@ -184,8 +184,8 @@
     },
     {
       "path": "buildings/SkyFortress/FBSkySheet.mesh",
-      "bytes": 514254,
-      "sha256": "AD7015DD1C3F7E13B8527DD653096B34D7A5A04A60B90A33E29B1D10A9854510"
+      "bytes": 519006,
+      "sha256": "DE9012C13BE48753449658DEE6C43A43D49D5D9BA79E794578139B87A21099B7"
     },
     {
       "path": "buildings/SkyFortress/FBSkyStairDeck.mesh",
@@ -254,13 +254,13 @@
     },
     {
       "path": "buildings/SkyFortress/SkyFortress_1000x1200_COL.xml",
-      "bytes": 10812,
-      "sha256": "0E3C0CC9DCF469FFFF1CB811EEC7FEE0C718FDBA526B380918C87711B4DE871C"
+      "bytes": 13583,
+      "sha256": "CE604003F6EA3C2CAF14BEA1E10ED1CCD2900007C0FA02B4A4D565F8BAFD5FA5"
     },
     {
       "path": "buildings/SkyFortress/SkyFortress.mesh",
-      "bytes": 93708,
-      "sha256": "C3ABB4BF7059F91A5C78B9EE95FE9DAB12E2BCFF61E854233CD2A668C36AE276"
+      "bytes": 121428,
+      "sha256": "1F5DD2A9C89DEC1AC8BB1B89EDA20EDE48FFD50ADB6F8D12E2901FA72B83A1CE"
     },
     {
       "path": "buildings/SkyFortress/SkyFortressHull.material",
@@ -269,18 +269,18 @@
     },
     {
       "path": "buildings/SkyFortress/SkyFortressHull.mesh",
-      "bytes": 3715924,
-      "sha256": "C81481902E1857E962FBE1E5C5DE65552088747088DB47EB025295DD66D873B7"
+      "bytes": 3713548,
+      "sha256": "5CB4C62379A290FD7905A96EF3F3F444D5440B716D2BB502C565A1E5768206EB"
     },
     {
       "path": "FloatingBaseMovementLab.dll",
-      "bytes": 2312704,
-      "sha256": "2BAB4FB1EE2CAC471E398E70AB1368883820E3F4C5C78F838B3027F72B785319"
+      "bytes": 2353664,
+      "sha256": "D4A9B5855272E377D2302D1EC57EFFC078F9A3DC223A3F286CB5806F2F8F670F"
     },
     {
       "path": "FloatingBaseMovementLab.mod",
-      "bytes": 20012,
-      "sha256": "72387E105FFDCBBCBEEA099AAC122E805CF9C0D9325814CD4F9FD7F6D1E4896E"
+      "bytes": 18976,
+      "sha256": "02F89AB7E99E2A68CF881756C635E9F770ED70515063A7F55F1AB39E34C0BE9F"
     },
     {
       "path": "LICENSE",
@@ -299,8 +299,8 @@
     },
     {
       "path": "README.txt",
-      "bytes": 5602,
-      "sha256": "9BF989742978969C8A4A4EB055F31336AA94E37E3A80700757E0A44C43831E0B"
+      "bytes": 6141,
+      "sha256": "4D71C42C15CE370A295207248864E19591F00DEF5AB472258A8A7DC4E542B13B"
     },
     {
       "path": "settings.ini",

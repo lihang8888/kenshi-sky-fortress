@@ -146,6 +146,67 @@ namespace DeckCharacterPolicy
         return dx*dx+dz*dz+4.0*dy*dy;
     }
 
+    // Only the original exception can reach the retry handler. DeckGroup
+    // replaces it with a hard failure if any restore operation failed.
+    struct RetryTurnContact {};
+    struct TurnRetryBudget
+    {
+        unsigned int voyage,shift,count;
+        TurnRetryBudget():voyage(0),shift(0),count(0) {}
+        bool take(unsigned int trip,unsigned int step)
+        {
+            if(voyage!=trip || shift!=step) { voyage=trip;shift=step;count=0; }
+            if(count>=2) return false;
+            ++count;return true;
+        }
+    };
+
+    // Evidence for retaining an existing passenger through a turn, never
+    // for attaching a newcomer or choosing a new currentFace. Shape slots
+    // belong to a single locked rigid step, not to a persistent cache.
+    struct TurnContact
+    {
+        size_t slot;
+        int layer;
+        double gap;
+        bool valid;
+        TurnContact():slot(0),layer(-1),gap(0),valid(false) {}
+        bool observe(size_t id,int floor,const MovementControls::Vector& feet,
+                     const MovementControls::Vector& hit,double up)
+        {
+            slot=id;layer=floor;gap=feet.y-hit.y;
+            const double dx=feet.x-hit.x,dz=feet.z-hit.z;
+            valid=feet.finite() && hit.finite() && _finite(up) && up>=0.95 &&
+                floor>=0 && floor<=3 && gap>=-2.0 && gap<=20.0 && dx*dx+dz*dz<=0.25*0.25;
+            return valid;
+        }
+        bool matches(const TurnContact& other) const
+        {
+            return valid && other.valid && slot==other.slot && layer==other.layer &&
+                std::fabs(gap-other.gap)<=0.25;
+        }
+    };
+
+    // Probe only on a failed normal lookup. Each result must still be in
+    // the primary component and at the passenger's height. A nearby point
+    // is evidence only; it never becomes the passenger's position or goal.
+    template<class Query> unsigned int NearbyTurnFace(Query& q,const MovementControls::Vector& feet)
+    {
+        typedef MovementControls::Vector V;
+        if(!feet.finite()) return ~0U;
+        for(int i=-1;i<8;++i)
+        {
+            const double a=i*0.7853981633974483;
+            const V offset=i<0?V():V(26.0*std::cos(a),0,26.0*std::sin(a));
+            const double r=i<0?32.0:10.0;
+            V hit;
+            const unsigned int key=q.closest(feet+offset,hit,V(r,4.0,r));
+            if(key!=~0U && AcceptDeckClosestCandidate(feet.x,feet.y,feet.z,hit.x,hit.y,hit.z,
+                q.primary(key),4.0,32.0*32.0)) return key;
+        }
+        return ~0U;
+    }
+
     inline bool ShouldRecoverStrandedIsland(bool movingShip,int inSomething,
         bool currentFacePrimary,bool nearestFacePrimary)
     {

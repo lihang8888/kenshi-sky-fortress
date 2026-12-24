@@ -32,6 +32,29 @@
     FigureOutWhichTownFn g_figureOutTownOriginal=NULL;
 
     std::map<PreviewBuilding*,hand> g_deckPreviewHosts;
+    struct DeckGunPreview
+    {
+        hand ship;
+        GameData* data;
+        Ogre::Vector3 point;
+        int slot,floor;
+        DeckGunPreview():data(NULL),point(Ogre::Vector3::ZERO),slot(-1),floor(0) {}
+        Building* owner() const { return ship.getBuilding(); }
+    };
+    typedef std::map<PreviewBuilding*,DeckGunPreview> DeckGunMap;
+    DeckGunMap g_deckGunPreviews;
+    struct DeckGunWatch
+    {
+        hand child,ship;
+        int slot;
+        DWORD since;
+        unsigned int samples;
+        bool mayBind;
+        DeckGunWatch(Building* b,Building* host,int index,bool matched)
+            :child(b->getHandle()),ship(host->getHandle()),slot(index),since(GetTickCount()),samples(0),mayBind(matched) {}
+    };
+    std::vector<DeckGunWatch> g_deckGunWatch;
+
     PreviewBuilding* g_activeDeckPreview=NULL;
     Building* g_activeDeckHost=NULL;
     float g_activeDeckTopY=0.0f;
@@ -86,6 +109,8 @@
     void ClearBuildPreviewState()
     {
         g_deckPreviewHosts.clear();
+        g_deckGunPreviews.clear();
+        g_deckGunWatch.clear();
         g_activeDeckPreview=NULL;
         g_activeDeckHost=NULL;
         g_activeDeckTopY=0.0f;
@@ -138,16 +163,19 @@
         return true;
     }
 
-    bool IsPointInSkyLowerGalleryXZ(Building* b,const Ogre::Vector3& pt)
+    float SkyLocalFloorY(Building* b,const Ogre::Vector3& pt)
     {
-        if(!b || TemplateID(b)!="100005-FloatingBaseMovementLab.mod") return false;
         const Ogre::Vector3 fwd=b->getOrientation()*Ogre::Vector3::UNIT_Z;
         const double yaw=std::atan2(static_cast<double>(fwd.x),static_cast<double>(fwd.z));
         const double c=std::cos(yaw),s=std::sin(yaw);
         const double dx=pt.x-b->pos.x,dz=pt.z-b->pos.z;
         const double lx=c*dx-s*dz;
         const double lz=s*dx+c*dz;
-        return fabs(lx)<=430.0 && lz>=-820.0 && lz<=-640.0;
+        double stepY=0;
+        if(VehicleCollision::BowStairY(lx,lz,stepY)) return static_cast<float>(stepY);
+        if(VehicleCollision::OnGunDeck(lx,lz,0.0,true))
+            return static_cast<float>(lz>0?SkyGunDeck::BowY:SkyGunDeck::AftY);
+        return fabs(lx)<=430.0 && lz>=-820.0 && lz<=-640.0 ? -48.0f : 16.0f;
     }
 
     bool ComputeVehicleDeckTopY(Building* b,const Ogre::Vector3& probeXZ,float& topY)
@@ -156,7 +184,7 @@
         const std::string tmpl=TemplateID(b);
         if(tmpl=="100005-FloatingBaseMovementLab.mod")
         {
-            topY=IsPointInSkyLowerGalleryXZ(b,probeXZ)?(b->pos.y-48.0f):(b->pos.y+16.0f);
+            topY=b->pos.y+SkyLocalFloorY(b,probeXZ);
             return true;
         }
         if(tmpl=="100003-FloatingBaseMovementLab.mod") { topY=b->pos.y+12.0f;return true; }
@@ -205,11 +233,165 @@
         return true;
     }
 
+    bool IsDeckGun(GameData* data)
+    {
+        if(!data) return false;
+        const Ogre::vector<GameDataReference>::type* guns=data->getReferenceListIfExists("gun turret");
+        return guns && !guns->empty();
+    }
+
+    int DeckGunSlot(Building* host,const Ogre::Vector3& world)
+    {
+        const Ogre::Vector3 local=host->getOrientation().Inverse()*(world-host->pos);
+        return DeckPlacementSnap::GunSocket(local.x,local.y,local.z);
+    }
+
+    Ogre::Quaternion DeckGunRotation(Building* host,int slot)
+    {
+        const DeckPlacementSnap::GunRotation q(slot);
+        return host->getOrientation()*Ogre::Quaternion(static_cast<float>(q.w),static_cast<float>(q.x),
+            static_cast<float>(q.y),static_cast<float>(q.z));
+    }
+
+    bool DeckGunMatches(PreviewBuilding* p,Building* host,int slot)
+    {
+        const Ogre::Quaternion inverse=host->getOrientation().Inverse();
+        const Ogre::Vector3 local=inverse*(p->pos-host->pos);
+        const Ogre::Quaternion q=inverse*p->rot;
+        return DeckPlacementSnap::GunPoseValid(slot,local.x,local.y,local.z,q.w,q.x,q.y,q.z,
+            p->isCurrentlySnapped && p->snappedTo==host);
+    }
+
+    // Observe the real building and native aim axis separately. Old save
+    // transforms remain authoritative; never pitch an existing child in place.
+    void ReportDeckGunPose(Building* host,Building* gun,const char* phase)
+    {
+        if(!host || !gun || gun->isDestroyed() || gun->getBuildingClass()!=BCTYPE_TURRET) return;
+        const Ogre::Quaternion inv=host->getOrientation().Inverse();
+        const Ogre::Vector3 p=inv*(gun->pos-host->pos);
+        const int slot=DeckPlacementSnap::OccupiedGunSocket(p.x,p.y,p.z);
+        if(slot<0) return;
+        const Ogre::Quaternion q=inv*gun->getOrientation();
+        const Ogre::Vector3 f=q*Ogre::Vector3::UNIT_Z;
+        std::ostringstream ev;
+        ev<<"DECK_GUN_POSE phase="<<phase<<" slot="<<slot<<" local="<<p<<" forward="<<f
+          <<" expectedPitch="<<SkyGunDeck::PitchDegrees
+          <<" poseOK="<<DeckPlacementSnap::GunPoseValid(slot,p.x,p.y,p.z,q.w,q.x,q.y,q.z,true)
+          <<" mounted="<<(gun->getMountedBuilding().getBuilding()==host);
+        DeckChildMotion::TurretAimState aim;
+        if(gun->isPhysical() && ReadableSpan(gun,0x4B8) && DeckChildMotion::CaptureTurretAim(gun,aim))
+            ev<<" aimBase="<<(inv*Ogre::Vector3(aim.rootAimDir[0],aim.rootAimDir[1],aim.rootAimDir[2]));
+        Record(ev.str());
+    }
+
+    // The final builder reads both the preview transform and the scene node.
+    // Turret use nodes face local +Z, unlike the generic -X light sockets.
+    bool ApplyDeckGun(PreviewBuilding* p,Building* host)
+    {
+        DeckGunMap::const_iterator it=g_deckGunPreviews.find(p);
+        if(it==g_deckGunPreviews.end() || !host || !p->parentNode || it->second.owner()!=host ||
+            it->second.data!=p->buildDataPtr || DeckGunSlot(host,it->second.point)!=it->second.slot) return false;
+        const DeckGunPreview& gun=it->second;
+        Ogre::SceneNode* node=p->parentNode;
+        Ogre::SceneNode* parent=node->getParentSceneNode();
+        Ogre::SceneManager* scene=node->getCreator();
+        if(!scene || !parent) return false;
+        const Ogre::Quaternion rot=DeckGunRotation(host,gun.slot);
+        const Ogre::Vector3 render=gun.point-scene->getRelativeOrigin();
+        p->isCurrentlySnapped=true;p->snappedTo=host;p->floorNum=gun.floor;
+        p->matchSlope=false;p->pos=gun.point;p->setRotation(rot);p->rot=rot;
+        node->setPosition(parent->convertWorldToLocalPosition(render));
+        node->setOrientation(node->getInheritOrientation()?parent->convertWorldToLocalOrientation(rot):rot);
+        return DeckGunMatches(p,host,gun.slot);
+    }
+
+    // Observe the real turret after the construction mesh changes. Use the
+    // live scene origin; a renderer-local coordinate is not a world position.
+    void UpdateDeckGunModels()
+    {
+        if(g_deckGunWatch.empty()) return;
+        const DWORD now=GetTickCount();
+        for(size_t i=g_deckGunWatch.size();i>0;--i)
+        {
+            DeckGunWatch& watch=g_deckGunWatch[i-1];
+            Building* host=watch.ship.getBuilding();
+            Building* child=watch.child.getBuilding();
+            const DWORD age=now-watch.since;
+            if(!OwnVehicle(host) || age>1800000UL || (child && child->isDestroyed()))
+            { g_deckGunWatch.erase(g_deckGunWatch.begin()+i-1);continue; }
+            if(!child)
+            {
+                // Mounting can re-register the same turret under a new hand.
+                lektor<Building*> all;host->getMountedBuildings(&all);
+                for(unsigned int j=0;j<all.size();++j)
+                    if(all[j] && !all[j]->isDestroyed() && all[j]->getBuildingClass()==BCTYPE_TURRET &&
+                       DeckGunSlot(host,all[j]->pos)==watch.slot)
+                    { child=all[j];watch.child=child->getHandle();watch.mayBind=false;break; }
+                if(!child)
+                {
+                    if(age>10000UL)
+                    { Record("DECK_GUN_MODEL lostHandle=1");g_deckGunWatch.erase(g_deckGunWatch.begin()+i-1); }
+                    continue;
+                }
+            }
+            // After the native batch finishes, recover only a new, verified
+            // direct mount. Never reparent a saved, moved or dismantled gun.
+            const Building::ConstructionState* state=child->getBuildState();
+            if(watch.mayBind && !child->getMountedBuilding().isNull()) watch.mayBind=false;
+            if(watch.mayBind && host->isPhysical() && child->isPhysical() &&
+                child->getBuildingClass()==BCTYPE_TURRET && (!state || !state->isDismantled) &&
+                DeckGunSlot(host,child->pos)==watch.slot)
+            {
+                watch.mayBind=false;
+                float offset=0;
+                if(DeckLoadIdentity::LightOffset(child->pos.y,host->pos.y,offset))
+                {
+                    static_cast<TurretBuilding*>(child)->setMountedBuilding(host);
+                    watch.child=child->getHandle();
+                    const bool bound=child->getMountedBuilding().getBuilding()==host;
+                    if(bound)
+                    {
+                        child->heightAboveGround=offset;
+                        InvalidateDeckChildCache();
+                        RegisterDeckChildBuilding(host,child);
+                        EnsureDeckChildPowerRegistration(host,child);
+                    }
+                    std::ostringstream bind;
+                    bind<<"DECK_GUN_BOUND slot="<<watch.slot<<" mounted="<<bound;
+                    Record(bind.str());
+                    state=child->getBuildState();
+                }
+            }
+            const bool complete=!state || (state->isComplete && !state->isDismantled);
+            if(!complete && watch.samples>0) continue;
+            if(complete && watch.samples>=2 && static_cast<DWORD>(now-watch.since)<3000UL) continue;
+            std::ostringstream ev;
+            ev<<"DECK_GUN_MODEL slot="<<watch.slot<<" actualSlot="<<DeckGunSlot(host,child->pos)
+              <<" uid="<<VehicleUID(child)<<" complete="<<complete<<" pos="<<child->pos
+              <<" mounted="<<(child->getMountedBuilding().getBuilding()==host)
+              <<" physical="<<child->isPhysical()<<" root="<<(child->rootNode!=NULL);
+            Ogre::SceneNode* node=child->rootNode;
+            if(node && node->getCreator())
+            {
+                const Ogre::Vector3 world=node->_getDerivedPositionUpdated()+node->getCreator()->getRelativeOrigin();
+                size_t visible=0;
+                for(size_t j=0;j<node->numAttachedObjects();++j)
+                    if(node->getAttachedObject(j)->getVisible()) ++visible;
+                ev<<" modelWorld="<<world<<" gap="<<(child->pos-world).length()
+                  <<" objects="<<node->numAttachedObjects()<<" rootVisible="<<visible<<" children="<<node->numChildren();
+            }
+            Record(ev.str());
+            ReportDeckGunPose(host,child,complete?"complete":"construction");
+            if(complete && watch.samples>=2) g_deckGunWatch.erase(g_deckGunWatch.begin()+i-1);
+            else { watch.samples=complete?2:1;if(complete) watch.since=now; }
+        }
+    }
+
     bool PreservesMountPitch(GameData* data)
     {
         if(!data) return false;
         const Ogre::vector<GameDataReference>::type* refs=data->getReferenceListIfExists("snaps to");
-        return refs && !refs->empty();
+        return (refs && !refs->empty()) || IsDeckGun(data);
     }
 
     double DeckFootprintExtraMargin(Building* b)
@@ -227,7 +409,9 @@
         box.center=VehicleCollision::Vector(b->pos.x,b->pos.y,b->pos.z);
         box.half=VehicleCollision::Vector(hx,hy,hz);
         box.yaw=std::atan2(static_cast<double>(fwd.x),static_cast<double>(fwd.z));
-        return VehicleCollision::InPartMargin(VehicleCollision::Vector(pt.x,pt.y,pt.z),box,margin);
+        const VehicleCollision::Vector point(pt.x,pt.y,pt.z);
+        return VehicleCollision::InPartMargin(point,box,margin) ||
+            (TemplateID(b)=="100005-FloatingBaseMovementLab.mod" && VehicleCollision::InGunDeckMargin(point,box,margin,true));
     }
 
     bool FindSupportingVehicleBuild(const Ogre::Vector3& pos,Building*& outHost,float& deckTopY,double extraMargin)
@@ -265,7 +449,9 @@
         box.center=VehicleCollision::Vector(b->pos.x,b->pos.y,b->pos.z);
         box.half=VehicleCollision::Vector(hx,rawHy,hz);
         box.yaw=std::atan2(static_cast<double>(fwd.x),static_cast<double>(fwd.z));
-        return VehicleCollision::InPartMargin(VehicleCollision::Vector(pt.x,pt.y,pt.z),box,outerMargin);
+        const VehicleCollision::Vector point(pt.x,pt.y,pt.z);
+        return VehicleCollision::InPartMargin(point,box,outerMargin) ||
+            (TemplateID(b)=="100005-FloatingBaseMovementLab.mod" && VehicleCollision::InGunDeckMargin(point,box,-insetMargin));
     }
 
     bool FindSupportingVehicleDeck(const Ogre::Vector3& pos,Building*& outHost,float& deckTopY,double insetMargin,bool allowMouseDeckRay)
@@ -320,6 +506,7 @@
     void DeckPreviewDestructorHook(PreviewBuilding* p)
     {
         g_deckPreviewHosts.erase(p);
+        g_deckGunPreviews.erase(p);
         if(g_deckPreviewHosts.empty())
             ResetDeckBuildHeightOffset();
         g_deckPreviewDestructorOriginal(p);
@@ -348,24 +535,26 @@
             if(!ComputeVehicleDeckTopY(b,b->pos,topY)) continue;
             if(existingHit.hit && !existingHit._traceWasAborted && existingHit.position.y>=topY-10.0f &&
                 existingHit.hitObject.getBuilding()!=b) continue;
+            const bool sky=TemplateID(b)=="100005-FloatingBaseMovementLab.mod";
             const float t=(topY-origin.y)/dir.y;
             if(t>0.0f && t<5000.0f)
             {
                 const Ogre::Vector3 pt=origin+dir*t;
-                if(PointInsideVehicleBuildXZ(b,pt,0.0) && !IsPointInSkyLowerGalleryXZ(b,pt))
+                if(PointInsideVehicleBuildXZ(b,pt,0.0) && (!sky || SkyLocalFloorY(b,pt)==16.0f))
                 {
                     outHost=b;outTopY=topY;outWorldHit=pt;
                     return true;
                 }
             }
-            if(TemplateID(b)=="100005-FloatingBaseMovementLab.mod")
+            if(sky)
             {
-                const float lowY=b->pos.y-48.0f;
+                // Both gun pairs and the stern gallery now share a floor.
+                const float lowY=b->pos.y+static_cast<float>(SkyGunDeck::AftY);
                 const float tLow=(lowY-origin.y)/dir.y;
                 if(tLow>0.0f && tLow<5000.0f)
                 {
                     const Ogre::Vector3 ptLow=origin+dir*tLow;
-                    if(IsPointInSkyLowerGalleryXZ(b,ptLow))
+                    if(SkyLocalFloorY(b,ptLow)==SkyGunDeck::AftY)
                     {
                         outHost=b;outTopY=lowY;outWorldHit=ptLow;
                         return true;
@@ -385,8 +574,9 @@
                     double cx=0.0,cz=0.0;
                     if(DeckPlacementSnap::ClampToDeckEdgeXZ(b->pos.x,b->pos.z,yaw,hx,hz,0.0,stickyExtra,pt.x,pt.z,cx,cz))
                     {
-                        outHost=b;outTopY=topY;
                         outWorldHit=Ogre::Vector3(static_cast<float>(cx),topY,static_cast<float>(cz));
+                        if(sky && SkyLocalFloorY(b,outWorldHit)!=16.0f) continue;
+                        outHost=b;outTopY=topY;
                         return true;
                     }
                 }
@@ -402,10 +592,12 @@
         outHost=NULL;
         if(!InGame() || !g_locationNodeReady || !p || !PreservesMountPitch(p->buildDataPtr)) return false;
         const Ogre::vector<GameDataReference>::type* snapRefs=p->buildDataPtr->getReferenceListIfExists("snaps to");
-        if(!snapRefs || snapRefs->empty()) return false;
+        const bool gun=IsDeckGun(p->buildDataPtr);
         std::set<std::string> snapTargets;
-        for(size_t i=0;i<snapRefs->size();++i)
-            if(!(*snapRefs)[i].sid.empty()) snapTargets.insert((*snapRefs)[i].sid);
+        if(gun) snapTargets.insert("2998-gamedata.base");
+        else if(snapRefs)
+            for(size_t i=0;i<snapRefs->size();++i)
+                if(!(*snapRefs)[i].sid.empty()) snapTargets.insert((*snapRefs)[i].sid);
         if(snapTargets.empty()) return false;
 
         const Ogre::Ray ray=UtilityT::getMouseRay();
@@ -448,6 +640,23 @@
             Building* b=ships[si];
             const TargetKey hostKey(b->getHandle());
             if(!list.select(hostKey)) continue;
+            bool occupied[SkyGunDeck::SocketCount]={false};
+            if(gun)
+            {
+                // A pre-202 turret may be at the previous height even when
+                // the regenerated FCS socket has no native occupant handle.
+                lektor<Building*> mounted;
+                b->getMountedBuildings(&mounted);
+                const Ogre::Quaternion inv=b->getOrientation().Inverse();
+                for(unsigned int j=0;j<mounted.size();++j)
+                {
+                    Building* child=mounted[j];
+                    if(!child || child->isDestroyed() || child->getBuildingClass()!=BCTYPE_TURRET) continue;
+                    const Ogre::Vector3 p0=inv*(child->pos-b->pos);
+                    const int slot=DeckPlacementSnap::OccupiedGunSocket(p0.x,p0.y,p0.z);
+                    if(slot>=0) occupied[slot]=true;
+                }
+            }
             for(size_t ni=0;ni<list.slots;++ni)
             {
                 void* node=list.begin[ni];
@@ -464,6 +673,11 @@
                 if(snapTargets.find(nodeData->stringID)==snapTargets.end()) continue;
                 DeckChildMotion::LocationNodeState pose;
                 if(!DeckChildMotion::CaptureLocationNode(node,pose)) continue;
+                if(gun)
+                {
+                    const int slot=DeckGunSlot(b,Ogre::Vector3(pose.position[0],pose.position[1],pose.position[2]));
+                    if(slot<0 || occupied[slot] || DeckPlacementSnap::GunSocketBusy(g_deckGunPreviews,p,b,slot)) continue;
+                }
                 int nodeFloor=0;
                 void** nvt=NativeDeckProbe::At<void**>(node,0);
                 if(nvt && ReadableSpan(nvt,0x68))
@@ -499,6 +713,11 @@
     Ogre::Vector3* __fastcall DeckMountSnapHook(Ogre::Vector3* outPos,const Ogre::Vector3& inputPos,PreviewBuilding* self)
     {
         Ogre::Vector3* res=g_deckMountSnapOriginal(outPos,inputPos,self);
+        if(self && g_activeDeckPreview==self && g_activeDeckHost && IsDeckGun(self->buildDataPtr))
+        {
+            if(ApplyDeckGun(self,g_activeDeckHost) && outPos) { *outPos=self->pos;return outPos; }
+            return res;
+        }
         if(!g_deckBuildReady || !g_deckMountSnapReady || !self || !self->buildDataPtr ||
             self->isCurrentlySnapped || self->isFurnitureOf || self->isIndoors ||
             !PreservesMountPitch(self->buildDataPtr) ||
@@ -552,13 +771,23 @@
         float topY=0.0f;
         bool snapToDeckY=false;
         bool matchedMountNode=false;
+        // Only the moving preview releases its previous slot. Frozen entries
+        // in the same batch keep their own owner, floor and world point.
+        g_deckGunPreviews.erase(p);
         if(g_deckBuildReady && p && p->buildDataPtr && !p->isFurnitureOf && !p->isIndoors &&
             !VehicleCatalog::Drivable(p->buildDataPtr->stringID))
         {
             Ogre::Vector3 nodeHit=Ogre::Vector3::ZERO;
+            int nodeFloor=0;
             if(PreservesMountPitch(p->buildDataPtr) &&
-                TryHitVehicleMountNodeRay(p,hit,trackedHost,host,topY,nodeHit,NULL,NULL))
+                TryHitVehicleMountNodeRay(p,hit,trackedHost,host,topY,nodeHit,NULL,&nodeFloor))
             {
+                if(IsDeckGun(p->buildDataPtr))
+                {
+                    DeckGunPreview& gun=g_deckGunPreviews[p];
+                    gun.ship=host->getHandle();gun.data=p->buildDataPtr;gun.point=nodeHit;
+                    gun.slot=DeckGunSlot(host,nodeHit);gun.floor=nodeFloor;
+                }
                 hit.hit=true;
                 hit._traceWasAborted=false;
                 hit.position=nodeHit;
@@ -642,7 +871,10 @@
             g_deckPreviewHosts[p]=host->getHandle();
             const float effectiveDeckTopY=matchedMountNode?topY:(topY+g_deckBuildHeightOffset);
             DeckBuildScope scope(p,host,effectiveDeckTopY);
+            const bool gun=g_deckGunPreviews.find(p)!=g_deckGunPreviews.end();
+            if(gun) ApplyDeckGun(p,host);
             g_deckPlacementUpdateOriginal(p,hit,right,left);
+            if(gun && g_deckGunPreviews.find(p)!=g_deckGunPreviews.end()) ApplyDeckGun(p,host);
         }
         else
         {
@@ -817,6 +1049,23 @@
             }
             if(OwnVehicle(host) && host->isPhysical())
             {
+                const bool directGun=IsDeckGun(self->buildDataPtr) &&
+                    !(self->isCurrentlySnapped && self->snappedTo && self->snappedTo!=host &&
+                      g_deckGunPreviews.find(self)==g_deckGunPreviews.end());
+                if(directGun && !ApplyDeckGun(self,host))
+                {
+                    // An empty ray can hit the broad main-deck fallback even
+                    // above the aft gallery. Never confirm that as a socket.
+                    self->nodesOk=false;
+                    const DWORD now=GetTickCount();
+                    if(static_cast<DWORD>(now-g_deckBuildLogStamp)>=1000UL)
+                    {
+                        g_deckBuildLogStamp=now;
+                        std::ostringstream ev;ev<<"DECK_GUN_PREVIEW accepted=0 reason=no_free_socket pos="<<self->pos;
+                        Record(ev.str());
+                    }
+                    return false;
+                }
                 float deckTopY=g_activeDeckTopY;
                 ComputeVehicleDeckTopY(host,self->pos,deckTopY);
                 const bool keepMountPose=PreservesMountPitch(self->buildDataPtr);
@@ -826,7 +1075,8 @@
                     fabs(self->pos.y-effectiveDeckTopY)<90.0f;
                 DeckBuildScope scope(self,host,effectiveDeckTopY);
                 DeckTownSuppressScope townScope(suppressTown);
-                const bool ok=g_deckBuildVerifyOriginal(self);
+                const bool nativeOk=g_deckBuildVerifyOriginal(self);
+                const bool ok=nativeOk && (!directGun || ApplyDeckGun(self,host));
                 const DWORD now=GetTickCount();
                 if(static_cast<DWORD>(now-g_deckBuildLogStamp)>=2000UL)
                 {
@@ -841,6 +1091,7 @@
                       <<" abv="<<self->spaceAbove<<" blw="<<self->spaceBelow
                       <<" inTown="<<(self->inTown?1:0)<<" townSuppressed="<<(suppressTown?1:0)
                       <<" snap="<<(self->isCurrentlySnapped?1:0)
+                      <<" slot="<<(directGun?DeckGunSlot(host,self->pos):-1)
                       <<" deckY="<<effectiveDeckTopY<<" offset="<<g_deckBuildHeightOffset;
                     Record(ev.str());
                 }
@@ -907,6 +1158,8 @@
         Building* indoors,bool invisible,bool completed,bool foliage,int floor,bool outside)
     {
         bool checkDeckChild=false;
+        Building* gunHost=NULL;
+        int gunSlot=-1;
         if(g_vehicleLevelReady && reinterpret_cast<intptr_t>(_ReturnAddress())==g_vehicleLevelFactoryCaller &&
             data && ou && ou->player && owner==ou->player->getFaction() &&
             !save && !furniture && !door && !indoors && !invisible && !foliage)
@@ -935,10 +1188,32 @@
             {
                 // Note: RootObjectFactory receives terrain-relative position.y; never overwrite position.y here.
                 checkDeckChild=true;
-                Building* hostXZ=NULL;
+                // Native batches read the frozen preview's position and
+                // snappedTo separately. Match by owner/point, never by order.
+                if(IsDeckGun(data))
+                {
+                    for(DeckGunMap::const_iterator it=g_deckGunPreviews.begin();it!=g_deckGunPreviews.end();++it)
+                    {
+                        const DeckGunPreview& gun=it->second;
+                        if(gun.data!=data) continue;
+                        const Ogre::Vector3 d=position-gun.point;
+                        Building* b=gun.owner();
+                        // Native confirmation can release the preview and clear
+                        // snappedTo before this call. The preview pointer is now
+                        // only a map key. Never veto the game's construction here.
+                        if(!OwnVehicle(b) ||
+                            !DeckPlacementSnap::GunCommitMatch(gun.slot,DeckGunSlot(b,gun.point),d.x,d.z)) continue;
+                        gunHost=b;gunSlot=gun.slot;
+                        position.x=gun.point.x;position.z=gun.point.z;
+                        rotation=DeckGunRotation(b,gunSlot);
+                        floor=gun.floor;
+                        break;
+                    }
+                }
+                Building* hostXZ=gunHost;
                 Building* controlled=g_target.getBuilding();
-                if(OwnVehicle(controlled) && PointInsideVehicleBuildXZ(controlled,position,DeckFootprintExtraMargin(controlled))) hostXZ=controlled;
-                else
+                if(!hostXZ && OwnVehicle(controlled) && PointInsideVehicleBuildXZ(controlled,position,DeckFootprintExtraMargin(controlled))) hostXZ=controlled;
+                if(!hostXZ)
                 {
                     for(std::map<std::string,hand>::const_iterator it=g_vehicles.begin();it!=g_vehicles.end();++it)
                     {
@@ -965,6 +1240,14 @@
         }
         Building* created=g_vehicleLevelFactoryOriginal(factory,data,position,town,owner,rotation,callback,furniture,door,save,indoors,
             invisible,completed,foliage,floor,outside);
+        if(checkDeckChild && IsDeckGun(data))
+        {
+            std::ostringstream event;
+            event<<"DECK_GUN_COMMIT slot="<<gunSlot<<" callback="<<(callback!=NULL)
+                 <<" rawY="<<position.y<<" created="<<(created!=NULL);
+            if(created) event<<" world="<<created->pos;
+            Record(event.str());
+        }
         if(save && created && !door && !furniture && g_roomLoad.active())
         {
             try { RememberLoadedRoom(save,created); }
@@ -976,6 +1259,16 @@
             if(FindSupportingVehicleBuild(created->pos,deckHost,deckTopY,20.0))
             {
                 RegisterDeckChildBuilding(deckHost,created);
+                if(IsDeckGun(data))
+                {
+                    const int slot=DeckGunSlot(deckHost,created->pos);
+                    std::ostringstream ev;ev<<"DECK_GUN_CREATED uid="<<VehicleUID(created)
+                        <<" expected="<<gunSlot<<" actual="<<slot<<" ownerMatch="<<(gunHost==deckHost)
+                        <<" pos="<<created->pos<<" callback="<<(callback!=NULL)
+                        <<" mounted="<<(created->getMountedBuilding().getBuilding()==deckHost);
+                    Record(ev.str());
+                    if(slot>=0) g_deckGunWatch.push_back(DeckGunWatch(created,deckHost,slot,gunHost==deckHost && gunSlot==slot));
+                }
                 std::vector<Building*> placedOne(1,created);
                 RepairDeckChildUsageNodesY(deckHost,placedOne);
                 std::ostringstream placed;

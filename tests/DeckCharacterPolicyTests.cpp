@@ -5,6 +5,58 @@
 #include <limits>
 #include <stdexcept>
 static void Require(bool ok,const char* message) { if(!ok) throw std::runtime_error(message); }
+struct TurnQuery
+{
+    typedef MovementControls::Vector V;
+    V candidate;
+    unsigned int calls;
+    bool onMain;
+    TurnQuery(const V& point):candidate(point),calls(0),onMain(true) {}
+    unsigned int closest(const V& origin,V& hit,const V& extent)
+    {
+        ++calls;
+        if(calls==1) { hit=origin;return 844; } // island hides the nearby primary face
+        const V diff=candidate-origin;
+        hit=candidate;
+        return fabs(diff.x)<=extent.x && fabs(diff.y)<=extent.y && fabs(diff.z)<=extent.z?262:~0U;
+    }
+    bool primary(unsigned int key) { return onMain && key==262; }
+};
+static void CheckTurnSupport()
+{
+    using namespace DeckCharacterPolicy;
+    using MovementControls::Vector;
+    // Recorded after-pose heights from 194/195. Previous contacts and
+    // private faces are synthetic; neither was captured by those builds.
+    const double y[]={2813.04,2566.78,2161.64};
+    const double h[]={2793.99,2547.70,2144.06};
+    for(unsigned int i=0;i<3;++i)
+    {
+        const Vector p(-78272,y[i],-43849.3),floor(p.x,h[i],p.z);
+        TurnContact a,b;
+        Require(!a.matches(b),"empty evidence");
+        Require(a.observe(161,0,p,floor,1),"observed valid deck ray");
+        const Vector d(6.3,-2.5,7);
+        Require(b.observe(161,0,p+d,floor+d+Vector(0,.02,0),.99) && a.matches(b),"rigid contact lost");
+        b.observe(162,0,p,floor,1);Require(!a.matches(b),"wrong shape");
+        b.observe(161,1,p,floor,1);Require(!a.matches(b),"wrong layer");
+        b.observe(161,0,p,floor+Vector(0,1,0),1);Require(!a.matches(b),"changed relative height");
+        Require(!b.observe(161,0,p,floor,.8),"wall allowed");
+        Require(!b.observe(161,0,p,p-Vector(0,21,0),1),"wrong deck below");
+        Require(!b.observe(161,0,p,p+Vector(0,3,0),1),"overhead allowed");
+        Require(!b.observe(161,0,p,floor+Vector(.3,0,0),1),"side hit");
+        Require(!b.observe(161,0,p,Vector(std::numeric_limits<double>::quiet_NaN(),h[i],p.z),1),"invalid hit");
+        TurnQuery q(p+Vector(-1.7,1.32,25.7));
+        Require(NearbyTurnFace(q,p)==262 && q.calls<=9,"primary face across island missed");
+        q.onMain=false;Require(NearbyTurnFace(q,p)==~0U,"wrong component");
+        TurnQuery far(p+Vector(0,0,33)),high(p+Vector(0,4.1,26));
+        Require(NearbyTurnFace(far,p)==~0U && far.calls==9,"out-of-range face");
+        Require(NearbyTurnFace(high,p)==~0U,"wrong level");
+    }
+    TurnRetryBudget budget;
+    Require(budget.take(1,8) && budget.take(1,8) && !budget.take(1,8),"retry loop");
+    Require(budget.take(1,9) && budget.take(1,9) && budget.take(2,9),"new step or trip");
+}
 int main()
 {
     using namespace DeckCharacterPolicy;
@@ -151,6 +203,8 @@ int main()
             Require(!ShouldRecoverStrandedIsland(false,0,false,true),"member whose nearest face is already primary does not recover");
         }
 
+        CheckTurnSupport();
+        std::puts("PASS turn contacts: measured heights, shape, layer, slope, primary face, gaps, invalid hits and retry bound");
         std::puts("PASS: empty interior requires native collection evidence; geometry, nonzero results, invalid counts and incomplete evidence reject");
         std::puts("DeckCharacterPolicyTests passed: pending paths, actor eligibility, moved platform, fallen/off-edge and nonfinite endpoints");
     }

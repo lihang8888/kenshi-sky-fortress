@@ -7,6 +7,7 @@
 !/build/build_vehicle_records.py
 !/build/render_steam_preview.py
 !/build/sky_canvas.py
+!/build/sky_gun_decks.py
 !/build/sky_facility_textures.py
 !/build/stage_steam_release.ps1
 !/build/vehicle-records.json

@@ -1,0 +1,11 @@
+0.0.46.204 Bow and stern turret overhaul
+
+Back up your save before updating. The hull now has 8 turret mounts, down from 22. Old turrets may be missing or out of place. You may also need to move or rebuild two bow searchlights and buildings near the new stairs.
+
+There are four mounts at the bow and four at the stern, two per platform. Take the recessed stairs on either side of the main deck to the bow guns. Reach the aft guns from the lower stern gallery. The new bow railings are decorative only.
+
+New turrets tilt down 15 degrees. The overhanging platforms and beveled edges give gunners a clearer view below the ship and better overlapping fields of fire. Rebuild old level turrets to use the new angle.
+
+Improved snapping and construction placement when queuing multiple turrets. Aim at the platform lip and wait for the preview to snap before confirming. Leave room for gunners to reach their stations.
+
+Improved fall protection near gun platforms and added safeguards against ground NPCs snapping onto the ship or engaging the crew in melee from below. Improved deck support checks to reduce unexpected stops while turning.

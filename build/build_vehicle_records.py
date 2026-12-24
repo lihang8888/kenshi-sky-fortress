@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 GAME = Path(r"E:\steam\steamapps\common\Kenshi")
 sys.path.insert(0, str(ROOT / "deps/kenshi-modkit"))
 import kenshimod as km
+import sky_gun_decks as guns
 
 BUILD_CATEGORY = "浮空载具".encode("utf-8")
 
@@ -72,16 +73,16 @@ BELLY_PITCH_DEG = math.degrees(math.atan2(32.0, 24.0))
 LOWER_LIGHT_PITCH_DEG = 45.0
 
 # 20 lower-hull/sloped-belly downward searchlight mount nodes (unreachable by crew, within 10m engine navmesh reach)
-# + 22 edge-flush walkable turret mount nodes (18 main deck + 4 lower stern platform, including corners)
+# + two bow and two lower stern gun decks
 SKY_FORTRESS_MOUNT_SPECS = [
     # --- Main Hull Sloped Belly Light Mounts (16 @ Y=-50, pitched 53.13 deg downward flush with Tier 1 belly) ---
     ("sky_light_corner_bow_port",   LIGHT_NODE_REF, (-505.0, -50.0,  605.0), (-1.0,  1.0), BELLY_PITCH_DEG),
     ("sky_light_corner_bow_stbd",   LIGHT_NODE_REF, ( 505.0, -50.0,  605.0), ( 1.0,  1.0), BELLY_PITCH_DEG),
     ("sky_light_corner_stern_port", LIGHT_NODE_REF, (-505.0, -50.0, -605.0), (-1.0, -1.0), BELLY_PITCH_DEG),
     ("sky_light_corner_stern_stbd", LIGHT_NODE_REF, ( 505.0, -50.0, -605.0), ( 1.0, -1.0), BELLY_PITCH_DEG),
-    ("sky_light_bow_0",             LIGHT_NODE_REF, (-260.0, -50.0,  626.0), ( 0.0,  1.0), BELLY_PITCH_DEG),
+    ("sky_light_bow_0",             LIGHT_NODE_REF, (-320.0, -50.0,  626.0), ( 0.0,  1.0), BELLY_PITCH_DEG),
     ("sky_light_bow_1",             LIGHT_NODE_REF, (   0.0, -50.0,  626.0), ( 0.0,  1.0), BELLY_PITCH_DEG),
-    ("sky_light_bow_2",             LIGHT_NODE_REF, ( 260.0, -50.0,  626.0), ( 0.0,  1.0), BELLY_PITCH_DEG),
+    ("sky_light_bow_2",             LIGHT_NODE_REF, ( 320.0, -50.0,  626.0), ( 0.0,  1.0), BELLY_PITCH_DEG),
     ("sky_light_port_0",            LIGHT_NODE_REF, (-526.0, -50.0, -340.0), (-1.0,  0.0), BELLY_PITCH_DEG),
     ("sky_light_port_1",            LIGHT_NODE_REF, (-526.0, -50.0,    0.0), (-1.0,  0.0), BELLY_PITCH_DEG),
     ("sky_light_port_2",            LIGHT_NODE_REF, (-526.0, -50.0,  340.0), (-1.0,  0.0), BELLY_PITCH_DEG),
@@ -96,30 +97,7 @@ SKY_FORTRESS_MOUNT_SPECS = [
     ("sky_light_lower_corner_stbd", LIGHT_NODE_REF, ( 414.0, -58.0, -804.0), ( 1.0, -1.0), LOWER_LIGHT_PITCH_DEG),
     ("sky_light_lower_aft_port",    LIGHT_NODE_REF, (-160.0, -58.0, -806.0), ( 0.0, -1.0), LOWER_LIGHT_PITCH_DEG),
     ("sky_light_lower_aft_stbd",    LIGHT_NODE_REF, ( 160.0, -58.0, -806.0), ( 0.0, -1.0), LOWER_LIGHT_PITCH_DEG),
-    # --- Main Deck Edge-Flush Turret Mounts (18: clear downward arc + walkable gunner space inside) ---
-    ("sky_turret_corner_bow_port",  TURRET_NODE_REF, (-516.0,  14.5,  616.0), (-1.0,  1.0), 0.0),
-    ("sky_turret_corner_bow_stbd",  TURRET_NODE_REF, ( 516.0,  14.5,  616.0), ( 1.0,  1.0), 0.0),
-    ("sky_turret_corner_stern_port",TURRET_NODE_REF, (-532.0,  14.5, -594.0), (-1.0, -1.0), 0.0),
-    ("sky_turret_corner_stern_stbd",TURRET_NODE_REF, ( 532.0,  14.5, -594.0), ( 1.0, -1.0), 0.0),
-    ("sky_turret_bow_0",            TURRET_NODE_REF, (-240.0,  14.5,  637.0), ( 0.0,  1.0), 0.0),
-    ("sky_turret_bow_1",            TURRET_NODE_REF, (   0.0,  14.5,  637.0), ( 0.0,  1.0), 0.0),
-    ("sky_turret_bow_2",            TURRET_NODE_REF, ( 240.0,  14.5,  637.0), ( 0.0,  1.0), 0.0),
-    ("sky_turret_port_0",           TURRET_NODE_REF, (-537.0,  14.5, -450.0), (-1.0,  0.0), 0.0),
-    ("sky_turret_port_1",           TURRET_NODE_REF, (-537.0,  14.5, -150.0), (-1.0,  0.0), 0.0),
-    ("sky_turret_port_2",           TURRET_NODE_REF, (-537.0,  14.5,  150.0), (-1.0,  0.0), 0.0),
-    ("sky_turret_port_3",           TURRET_NODE_REF, (-537.0,  14.5,  450.0), (-1.0,  0.0), 0.0),
-    ("sky_turret_stbd_0",           TURRET_NODE_REF, ( 537.0,  14.5, -450.0), ( 1.0,  0.0), 0.0),
-    ("sky_turret_stbd_1",           TURRET_NODE_REF, ( 537.0,  14.5, -150.0), ( 1.0,  0.0), 0.0),
-    ("sky_turret_stbd_2",           TURRET_NODE_REF, ( 537.0,  14.5,  150.0), ( 1.0,  0.0), 0.0),
-    ("sky_turret_stbd_3",           TURRET_NODE_REF, ( 537.0,  14.5,  450.0), ( 1.0,  0.0), 0.0),
-    ("sky_turret_stern_0",          TURRET_NODE_REF, (-180.0,  16.0, -598.0), ( 0.0, -1.0), 0.0),
-    ("sky_turret_stern_1",          TURRET_NODE_REF, (   0.0,  16.0, -598.0), ( 0.0, -1.0), 0.0),
-    ("sky_turret_stern_2",          TURRET_NODE_REF, ( 180.0,  16.0, -598.0), ( 0.0, -1.0), 0.0),
-    # --- Lower Stern Platform Edge-Flush Turret Mounts (4: 2 aft corner vertices + 2 aft edge) ---
-    ("sky_turret_lower_corner_port",TURRET_NODE_REF, (-414.0, -48.0, -804.0), (-1.0, -1.0), 0.0),
-    ("sky_turret_lower_corner_stbd",TURRET_NODE_REF, ( 414.0, -48.0, -804.0), ( 1.0, -1.0), 0.0),
-    ("sky_turret_lower_aft_port",   TURRET_NODE_REF, (-160.0, -48.0, -808.0), ( 0.0, -1.0), 0.0),
-    ("sky_turret_lower_aft_stbd",   TURRET_NODE_REF, ( 160.0, -48.0, -808.0), ( 0.0, -1.0), 0.0),
+    *guns.mounts(TURRET_NODE_REF),
 ]
 
 SKY_FORTRESS_MOUNT_NODES = [
@@ -157,7 +135,7 @@ CUSTOM_SPECS = {
         "max_slope": 85.0,
         "v_tol": 250.0,
         "usage_nodes": SKY_FORTRESS_MOUNT_NODES,
-        "desc": "超大型纯平浮空基地（80m×96m，含船尾悬伸工程平台、双侧红框通道舷梯、20个外舷探照灯挂点与22个甲板炮台挂点，建造自动抬高至占地最高地形上方2米）。悬停空中后接管飞艇自由航行、系泊或收放舷梯。",
+        "desc": "超大型浮空基地（80m×96m，含船尾悬伸工程平台、双侧红框通道舷梯、20个外舷探照灯挂点与8个悬挑炮台挂点（船首沿甲板内嵌楼梯下行至前炮4座、船尾下层4座），建造自动抬高至占地最高地形上方2米）。悬停空中后接管飞艇自由航行、系泊或收放舷梯。",
     },
     "gangway_winch": {
         "part_id": "100008-FloatingBaseMovementLab.mod",
@@ -429,7 +407,7 @@ def build():
                    extra=[(b"enable buildings", [(row[0].encode(), 0, 0, 0) for row in CATALOG + FACILITIES])])
         records.append(rec)
     mod = dict(filetype=16, mod_version=1, author=b"Sky Fortress / Floating Base Project",
-               description=b"Drivable Sky Fortress mobile base (80x96m deck, 42 light/turret mounts, ship facilities, live crew navigation). Requires RE_Kenshi 0.3.5 (Steam Kenshi 1.0.65 x64).",
+               description=b"Drivable Sky Fortress mobile base (80x96m deck, 20 searchlight and 8 turret mounts, ship facilities, live crew navigation). Requires RE_Kenshi 0.3.5 (Steam Kenshi 1.0.65 x64).",
                dependencies=b"gamedata.base,Newwworld.mod,rebirth.mod", references=b"",
                unknown=5007294, records=records, tail=b"")
     blob = km.serializar(mod)
@@ -457,12 +435,12 @@ def build():
         for inst in record["instances"]:
             assert inst[1] in known, inst
 
-    # Self-verify all 42 SkyFortress mount nodes (20 light + 22 turret)
-    assert len(SKY_FORTRESS_MOUNT_SPECS) == 42
-    assert len({row[0] for row in SKY_FORTRESS_MOUNT_SPECS}) == 42
+    # Self-verify all 28 SkyFortress mount nodes (20 light + 8 turret)
+    assert len(SKY_FORTRESS_MOUNT_SPECS) == 28
+    assert len({row[0] for row in SKY_FORTRESS_MOUNT_SPECS}) == 28
     light_count = sum(1 for row in SKY_FORTRESS_MOUNT_SPECS if row[1] == LIGHT_NODE_REF)
     turret_count = sum(1 for row in SKY_FORTRESS_MOUNT_SPECS if row[1] == TURRET_NODE_REF)
-    assert light_count == 20 and turret_count == 22
+    assert light_count == 20 and turret_count == 8
     for name, ref_sid, pos, (dx, dz), pitch_deg in SKY_FORTRESS_MOUNT_SPECS:
         q = mount_quat_pitched(dx, dz, pitch_deg)
         assert abs(sum(c * c for c in q) - 1.0) < 1e-6, name
@@ -471,17 +449,22 @@ def build():
         fx, fy, fz = rotate_vec_y(q, (-1.0, 0.0, 0.0))
         x, y, z = pos
         if ref_sid == TURRET_NODE_REF:
-            assert abs(pitch_deg) < 1e-6
-            assert abs(fy) < 1e-6 and (fx * ux + fz * uz) > 0.9999, (name, (fx, fy, fz), (dx, dz))
-            # Gunner station sits ~12u behind the edge-flush turret strictly inside walkable navmesh
-            gx = x - 12.0 * ux
-            gz = z - 12.0 * uz
-            if y < 0.0:
-                assert abs(gx) <= 408.0 and -798.0 <= gz <= -660.0, (name, gx, gz)
-            else:
-                assert abs(gx) <= 526.0 and -588.0 <= gz <= 626.0 and (abs(gx) + gz) <= 1122.0, (name, gx, gz)
-                # Keep clear of twin stern companionway portals (x=+-335) and mast (-518,-562)
-                assert math.hypot(gx - (-518.0), gz - (-562.0)) >= 20.0, (name, gx, gz)
+            # The FCS node uses -X. The mounted building uses +Z, so the
+            # conversion must preserve both forward and up on both ends.
+            _, cx, root, floor, sign = next(row for row in guns.SOCKETS if row[0] == name)
+            assert uz == sign and x == cx and (z - root) * sign > guns.TIP
+            assert pitch_deg == guns.PITCH_DEG and abs(fy+math.sin(guns.PITCH)) < 1e-6
+            assert abs(fz-sign*math.cos(guns.PITCH)) < 1e-6 and abs(fx) < 1e-6
+            half = math.sqrt(0.5)
+            installed = quat_mul(q, (half, 0, -half, 0))
+            assert math.dist(rotate_vec_y(installed, (0,0,1)), (fx,fy,fz)) < 1e-6
+            up = rotate_vec_y(installed, (0,1,0))
+            assert math.dist(up,(0,math.cos(guns.PITCH),sign*math.sin(guns.PITCH))) < 1e-6
+            foot = rotate_vec_y(installed, guns.OPERATOR)
+            assert abs(y+foot[1]-floor) < 0.01
+            assert abs(abs(cx + foot[0]) - guns.OFFSET) + 8.0 <= guns.HALF_WIDTH
+            depth = (z+foot[2]-root)*sign
+            assert abs(depth-guns.OPERATOR_DEPTH)<1e-6 and 8.0 <= depth <= guns.CENTER-8.0
         else:
             cp, sp = math.cos(math.radians(pitch_deg)), math.sin(math.radians(pitch_deg))
             assert abs(fy - (-sp)) < 1e-5 and abs(fx - ux * cp) < 1e-5 and abs(fz - uz * cp) < 1e-5, (name, (fx, fy, fz))
@@ -514,6 +497,7 @@ def build():
     header += ' || '.join('id=="' + row[0] + '"' for row in FACILITIES) + '; }\n}\n'
     outputs = {
         ROOT / "mod/FloatingBaseMovementLab/FloatingBaseMovementLab.mod": blob,
+        ROOT / "src/SkyGunDeckDimensions.h": guns.cpp_dimensions().encode(),
         ROOT / "src/VehicleCatalog.h": header.encode(),
         ROOT / "build/vehicle-records.json": (json.dumps(dict(sources=sources, records=CATALOG + FACILITIES,
             sha256=hashlib.sha256(blob).hexdigest()), ensure_ascii=False, indent=2) + "\n").encode(),

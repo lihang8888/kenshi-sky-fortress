@@ -8,7 +8,7 @@ A buildable, live-crew, all-terrain drivable mobile airship base mod and native 
 
 Powered by an **independent synchronized deck navmesh** and real-time actor/building motion sync, the Sky Fortress lets your squad walk, use multi-floor stairs, operate workbenches, sleep, fire turrets at ground targets, and board or disembark freely while the airship is flying, climbing, turning, or moored — **with no dedicated pilot required**.
 
-- [Steam Workshop 0.0.46.195](https://steamcommunity.com/sharedfiles/filedetails/?id=3861495070) · [Changes and known issue](release/steam/CHANGELOG_0.0.46.195_EN.txt)
+- [Steam Workshop](https://steamcommunity.com/sharedfiles/filedetails/?id=3861495070) · [0.0.46.204 changes and save compatibility](release/steam/CHANGELOG_0.0.46.204_EN.txt)
 - **Earlier GitHub release** [**v0.0.46.189**](https://github.com/lihang8888/kenshi-sky-fortress/releases/tag/v0.0.46.189)
 - **Direct Archive Download**: [FloatingBaseMovementLab-0.0.46.189.zip](https://github.com/lihang8888/kenshi-sky-fortress/releases/download/v0.0.46.189/FloatingBaseMovementLab-0.0.46.189.zip)
 
@@ -45,7 +45,7 @@ All 5 ship structures are unlocked on starting tech with low material costs so y
 
 | Structure | Cost | Specifications & Capabilities |
 | :--- | :--- | :--- |
-| **Sky Fortress** (`巨型浮空基地`) | 10 Building Materials | `80m × 96m` flat main deck + lower stern engineering gallery + twin walkways/stairs; automatically spawns raised 2m above the highest footprint terrain. Includes **42 hull mounts**: **22 edge-flush turret mounts** (18 main deck + 4 lower stern, clear downward firing arc) and **20 downward searchlight mounts** (16 sloped belly + 4 lower stern, dynamic beams move and rotate with the ship at night). Build houses, crafting stations, storage, farms, and turrets freely on deck. |
+| **Sky Fortress** (`巨型浮空基地`) | 10 Building Materials | `80m × 96m` main deck + lower stern engineering gallery + twin walkways/stairs; automatically spawns raised 2m above the highest footprint terrain. Includes **28 hull mounts** with **8 outboard turret mounts** (four down the recessed bow stairs and four on the lower stern gallery, two per platform) and **20 downward searchlight mounts** (16 sloped belly + 4 lower stern, dynamic beams move and rotate with the ship at night). Build houses, crafting stations, storage, farms, and turrets freely on deck. |
 | **Gangway Winch** (`舷梯绞盘台`) | 2 Building Materials | Place near any deck edge or hull envelope. When moored, deploys/retracts a `54°` boarding ramp bridging the deck and ground navmeshes for both squad members and NPCs; retracts automatically before takeoff. |
 | **Turbine Power Core** (`舰载轮机动力舱`) | 6 Building Materials | `500` fuel capacity, **`5000` continuous power**, animated flywheel, pistons, and steam effect. |
 | **Main Battery Bay** (`舰载主电容阵列`) | 6 Building Materials | **`12000` power storage**, **`4000` output**, passive maintenance-free operation. |

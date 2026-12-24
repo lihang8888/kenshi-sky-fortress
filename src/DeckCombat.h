@@ -9,6 +9,13 @@ namespace DeckCombat
     {
         return a!=b && height(ay) && height(by) && (ay-by>96.f || by-ay>96.f);
     }
+    // The public actor's rendered feet can already be level with a gunner.
+    // Require the private actor's feet and navigation to agree independently.
+    inline bool falseBoarding(bool split,float publicNav,float deckNav,float deckFeet)
+    {
+        return split && height(publicNav) && height(deckNav) && height(deckFeet) &&
+            deckNav-publicNav>96.f && deckNav-deckFeet<=16.f && deckFeet-deckNav<=16.f;
+    }
     inline int lineOfSightFallback(bool clear,bool sameWorld,float ay,float by,int rayResult)
     {
         if(!clear) return 1;

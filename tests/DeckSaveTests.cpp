@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "DeckSave.h"
+#include "DeckPlacementSnap.h"
 #include <stdexcept>
 #include <cstdio>
 using namespace DeckSave;
@@ -126,6 +127,19 @@ int main()
             }
             Check(Decode(Encode(city),out) && out.buildings.size()==4096 &&
                   out.buildings.back().instanceID=="fixture-4096","4096-building ordered save roundtrip");
+            for(int i=0;i<8;++i)
+            {
+                Snapshot guns=piloted;
+                BuildingRecord gun=b1;
+                const DeckPlacementSnap::GunRotation q(i);
+                gun.localPosition=Vector(((i&1)?1:-1)*(i>=4?266:240),-48+SkyGunDeck::MountLift,(i&2)?-865.5:(i>=4?699.5:693.5));
+                gun.lw=q.w;gun.lx=q.x;gun.ly=q.y;gun.lz=q.z;
+                guns.buildings.push_back(gun);
+                Check(Decode(Encode(guns),out) && out.buildings.size()==1 &&
+                    ChildPoseMatches(gun.localPosition,q.w,q.x,q.y,q.z,out.buildings[0]) &&
+                    !ChildPoseMatches(gun.localPosition,i<2?1:0,0,i>=2?1:0,0,out.buildings[0]),
+                    "tilted gun save must retain full orientation");
+            }
             const std::string bldEncoded=Encode(withBld);
             Check(Decode(bldEncoded,out) && out.hasPilot && out.buildings.size()==2 &&
                 out.buildings[0].instanceID=="storm-house-uid-1" && out.buildings[1].homeX==26 && out.buildings[1].homeZ==34,

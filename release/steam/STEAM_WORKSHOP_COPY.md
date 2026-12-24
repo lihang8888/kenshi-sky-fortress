@@ -1,8 +1,8 @@
 # 巨型浮空基地工坊介绍
 
-### 0.0.46.195 更新说明
+### 0.0.46.204 更新说明
 
-在[原工坊条目](https://steamcommunity.com/sharedfiles/filedetails/?id=3861495070)的改动说明栏粘贴[中文更新说明](CHANGELOG_0.0.46.195_ZH.txt)或[英文更新说明](CHANGELOG_0.0.46.195_EN.txt)。保留现有详情页介绍和封面。
+在[原工坊条目](https://steamcommunity.com/sharedfiles/filedetails/?id=3861495070)的改动说明栏粘贴[中英合并版](CHANGELOG_0.0.46.204_ZH_EN.txt)。也可单独使用[中文更新说明](CHANGELOG_0.0.46.204_ZH.txt)或[英文更新说明](CHANGELOG_0.0.46.204_EN.txt)。保留现有详情页介绍和封面。
 
 ### 详情页介绍
 

@@ -1,6 +1,7 @@
 ﻿// SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include "MovementControls.h"
+#include "SkyGunDeckDimensions.h"
 #include <algorithm>
 namespace VehicleCollision
 {
@@ -34,6 +35,81 @@ namespace VehicleCollision
         const double c=std::cos(part.yaw),s=std::sin(part.yaw);
         const double lx=c*dx-s*dz,lz=s*dx+c*dz;
         return fabs(lx)<=part.half.x+margin && fabs(lz)<=part.half.z+margin;
+    }
+    inline bool BowStairY(double x,double z,double& floor)
+    {
+        using namespace SkyGunDeck;
+        if(!(fabs(fabs(x)-Offset)<StairHalf && z>=BowEntry && z<=BowRoot)) return false;
+        const double t=(std::min)(1.0,(z-BowEntry)/(BowLanding-BowEntry));
+        floor=EntryY+(BowY-EntryY)*t;
+        return true;
+    }
+    // A snap socket is outside the solid floor.
+    inline bool OnGunDeck(double x,double z,double margin=0.0,bool socket=false)
+    {
+        using namespace SkyGunDeck;
+        const double lateral=fabs(fabs(x)-Offset);
+        const double along=z>0 ? z-BowRoot : AftRoot-z;
+        if(!(lateral<=HalfWidth+margin && along>=-margin)) return false;
+        const double inward=Offset-fabs(x);
+        const double toSocket=(std::min)(lateral,fabs(inward+Spacing));
+        const double shoulder=-inward>Spacing?HalfWidth-Spacing:Shoulder;
+        const double t=(std::max)(0.0,(std::min)(1.0,(toSocket-Notch)/(shoulder-Notch)));
+        double lip=Center+t*(Tip-Center);
+        double mount=Mount;
+        if(z>0)
+        {
+            if(-inward>Spacing*0.5) mount+=BowStagger;
+            if(inward>=0) lip=Center-(std::max)(0.0,inward-CutStart)*(Center-InnerTip)/(HalfWidth-CutStart);
+            else if(-inward<=Spacing+Notch)
+                lip=Center+BowStagger*(std::max)(0.0,(std::min)(1.0,(-inward-Notch)/(Spacing-2*Notch)));
+            else lip+=BowStagger;
+        }
+        return along<=lip+margin || (socket && toSocket<=1.0+margin && fabs(along-mount)<=1.0+margin);
+    }
+    inline bool InGunDeckMargin(const Vector& point,const Box& hull,double margin,bool socket=false)
+    {
+        const Vector d=point-hull.center;
+        const double c=cos(hull.yaw),s=sin(hull.yaw);
+        return OnGunDeck(c*d.x-s*d.z,s*d.x+c*d.z,margin,socket);
+    }
+    // Keep a recessed stair inside its original ship-local footprint when
+    // the physics API reports world-aligned bounds at an oblique heading.
+    inline bool FitBowStair(Box& shape,const Vector& pivot,double heading)
+    {
+        using namespace SkyGunDeck;
+        if(!Valid(shape) || !pivot.finite() || !_finite(heading)) return false;
+        const Vector d=shape.center-pivot;
+        const double c=cos(heading),s=sin(heading),hz=(BowRoot-BowEntry)*0.5;
+        const double bottom=BowY-10.0;
+        if(fabs(fabs(c*d.x-s*d.z)-Offset)>0.06 ||
+            fabs(s*d.x+c*d.z-(BowEntry+hz))>0.06 ||
+            fabs(d.y-(EntryY+bottom)*0.5)>0.06 ||
+            fabs(shape.half.y-(EntryY-bottom)*0.5)>0.06 ||
+            fabs(shape.half.x-StairHalf*fabs(c)-hz*fabs(s))>0.08 ||
+            fabs(shape.half.z-StairHalf*fabs(s)-hz*fabs(c))>0.08) return false;
+        shape.half=Vector(StairHalf+0.08,shape.half.y,hz+0.08);
+        shape.yaw=heading;
+        return true;
+    }
+    // Never merge matching outboard platforms into a wide child-building
+    // cell. Require the complete projected bounds before undoing the yaw.
+    inline bool FitSkyGunDeck(Box& shape,const Vector& pivot,double heading)
+    {
+        using namespace SkyGunDeck;
+        if(!Valid(shape) || !pivot.finite() || !_finite(heading) ||
+            fabs(shape.half.y-Thickness*0.5)>0.06) return false;
+        const Vector d=shape.center-pivot;
+        const double c=cos(heading),s=sin(heading),z=s*d.x+c*d.z;
+        const double hz=(Tip+(z>0?BowStagger:0.0))*0.5;
+        if(fabs(fabs(c*d.x-s*d.z)-Offset)>0.06 ||
+            fabs(z-(z>0?BowRoot+hz:AftRoot-hz))>0.06 ||
+            fabs(d.y-(z>0?BowY:AftY)+Thickness*0.5)>0.06 ||
+            fabs(shape.half.x-HalfWidth*fabs(c)-hz*fabs(s))>0.08 ||
+            fabs(shape.half.z-HalfWidth*fabs(s)-hz*fabs(c))>0.08) return false;
+        shape.half=Vector(HalfWidth+0.08,shape.half.y,hz+0.08);
+        shape.yaw=heading;
+        return true;
     }
     // SkyFortress_1000x1200_COL.xml holds an upright deck slab: Plan A 1076x16x1238
     // centered at (0,8,+19), prior 1000x16x1200, or legacy 800x16x960 at (0,8,0).

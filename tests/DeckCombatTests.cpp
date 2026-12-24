@@ -10,6 +10,12 @@ int main()
 {
     using namespace DeckCombat;
     const float bad=std::numeric_limits<float>::quiet_NaN();
+    CHECK(falseBoarding(true,1060.75f,1346.93f,1346.93f));
+    CHECK(falseBoarding(true,1052.5f,1383.31f,1383.31f));
+    CHECK(!falseBoarding(false,1060.75f,1346.93f,1346.93f));
+    CHECK(!falseBoarding(true,1060.75f,1346.93f,1104.82f));
+    CHECK(!falseBoarding(true,1340,1346.93f,1346.93f));
+    CHECK(!falseBoarding(true,bad,1346.93f,1346.93f));
     CHECK(!apart(true,false,bad,0));
     CHECK(!apart(false,true,0,100001));
     CHECK(!apart(true,true,1224.89f,678.22f));

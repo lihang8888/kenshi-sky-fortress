@@ -9,6 +9,8 @@ import struct
 import sys
 import xml.etree.ElementTree as ET
 
+import sky_gun_decks as guns
+
 ROOT = Path(__file__).resolve().parents[1]
 BUILDINGS_DIR = ROOT / "mod" / "FloatingBaseMovementLab" / "buildings"
 FLAT_DIR = BUILDINGS_DIR / "FlatDeck"
@@ -233,15 +235,26 @@ def sky_col_top_y(x, z):
 
 def build_sky_fortress_visual_deck_geometry():
     """Original 1000x1200 visual top deck slab at Y in [0, 16] with 100x120 bow chamfers."""
-    xs = [-500.0 + i * 100.0 for i in range(11)]
-    zs = [-600.0 + i * 120.0 for i in range(11)]
-    return build_grid_deck_walls(xs, zs, SKY_BOTTOM, SKY_TOP)
+    return sky_deck_slab(True)
 
 
 def build_sky_fortress_col_geometry():
-    """1076x1238 (X in [-538,+538], Z in [-600,+638]) Plan A deck slab beveled 16->13 onto armored rim."""
-    xs = [-538.0, -496.0, -400.0, -300.0, -200.0, -100.0, 0.0, 100.0, 200.0, 300.0, 400.0, 496.0, 538.0]
-    zs = [-600.0, -480.0, -360.0, -240.0, -120.0, 0.0, 120.0, 240.0, 360.0, 480.0, 596.0, 638.0]
+    return sky_deck_slab(False)
+
+
+def sky_deck_slab(visual):
+    # Open stairwells through both caps. Keep the original chamfers and
+    # the collision actor's overall bounds for flight and deck recognition.
+    if visual:
+        xs = list(range(-500, 501, 100))
+        zs = list(range(-600, 361, 120)) + [420, guns.BOW_ENTRY, 600]
+    else:
+        xs = [-538, -496, *range(-400, 401, 100), 496, 538]
+        zs = list(range(-600, 481, 120)) + [guns.BOW_ENTRY, 596, 638]
+    inner, outer = guns.OFFSET - guns.STAIR_HALF, guns.OFFSET + guns.STAIR_HALF
+    xs = sorted(set(xs + [-outer, -inner, inner, outer]))
+    def top(x, z):
+        return SKY_TOP if visual else sky_col_top_y(x, z)
     nx = len(xs) - 1
     nz = len(zs) - 1
     tris = []
@@ -249,10 +262,12 @@ def build_sky_fortress_col_geometry():
         for iz in range(nz):
             x0, x1 = xs[ix], xs[ix + 1]
             z0, z1 = zs[iz], zs[iz + 1]
-            y00 = sky_col_top_y(x0, z0)
-            y01 = sky_col_top_y(x0, z1)
-            y11 = sky_col_top_y(x1, z1)
-            y10 = sky_col_top_y(x1, z0)
+            if z0 >= guns.BOW_ENTRY and inner < abs((x0+x1)/2) < outer:
+                continue
+            y00 = top(x0, z0)
+            y01 = top(x0, z1)
+            y11 = top(x1, z1)
+            y10 = top(x1, z0)
             if ix == 0 and iz == nz - 1:
                 tris.append(orient_tri((x0, y00, z0), (x1, y11, z1), (x1, y10, z0), (0.0, 1.0, 0.0)))
                 tris.append(orient_tri((x0, SKY_BOTTOM, z0), (x1, SKY_BOTTOM, z0), (x1, SKY_BOTTOM, z1), (0.0, -1.0, 0.0)))
@@ -262,22 +277,27 @@ def build_sky_fortress_col_geometry():
             else:
                 emit_quad(tris, (x0, y00, z0), (x0, y01, z1), (x1, y11, z1), (x1, y10, z0), (0.0, 1.0, 0.0))
                 emit_quad(tris, (x0, SKY_BOTTOM, z0), (x1, SKY_BOTTOM, z0), (x1, SKY_BOTTOM, z1), (x0, SKY_BOTTOM, z1), (0.0, -1.0, 0.0))
+    def wall(x0, z0, x1, z1):
+        emit_quad(tris, (x0, SKY_BOTTOM, z0), (x0, top(x0,z0), z0),
+                  (x1, top(x1,z1), z1), (x1, SKY_BOTTOM, z1),
+                  (z1-z0, 0.0, x0-x1))
     ring = perimeter_ring(xs, zs, None)
-    n = len(ring)
-    for i in range(n):
-        x0, z0, skip = ring[i]
-        x1, z1, _ = ring[(i + 1) % n]
-        if skip:
-            continue
-        dx, dz = x1 - x0, z1 - z0
-        emit_quad(
-            tris,
-            (x0, SKY_BOTTOM, z0),
-            (x0, sky_col_top_y(x0, z0), z0),
-            (x1, sky_col_top_y(x1, z1), z1),
-            (x1, SKY_BOTTOM, z1),
-            (dz, 0.0, -dx),
-        )
+    for (x0,z0,_), (x1,z1,_) in zip(ring, ring[1:]+ring[:1]):
+        if z0 == z1 == zs[-1] and inner < abs((x0+x1)/2) < outer:
+            # Traverse the notch from right to left.
+            cut = zs[zs.index(guns.BOW_ENTRY):]
+            for a, b in zip(cut, cut[1:]):
+                wall(x0,b,x0,a)
+                wall(x1,a,x1,b)
+            wall(x0,cut[0],x1,cut[0])
+        else:
+            wall(x0,z0,x1,z1)
+    if visual:
+        # The original chamfer starts at z=480, independent of the new row.
+        def adjust(p):
+            x, y, z = p
+            return (x, y, 480) if abs(x)==500 and z==guns.BOW_ENTRY else p
+        tris = [orient_tri(adjust(a), adjust(b), adjust(c), n) for a,b,c,n in tris]
     return tris
 
 
@@ -585,11 +605,14 @@ def main():
         (SKY_MESH_PATH, SKY_COL_PATH, sky_mesh, sky_col, f"{len(sky_mesh_tris)} visual / {len(sky_col_tris)} col tris (Plan A beveled rim), 1 watertight actor"),
     ]
 
+    if "--sky-only" in sys.argv:
+        targets = [targets[1]]
     if "--check" in sys.argv:
         for mesh_p, col_p, mesh_b, col_b, _ in targets:
             assert mesh_p.read_bytes() == mesh_b, f"Outdated mesh: {mesh_p}"
             assert col_p.read_bytes() == col_b, f"Outdated col: {col_p}"
             print(f"CHECK PASS: {mesh_p.name} ({len(mesh_b)}B) and {col_p.name} ({len(col_b)}B) match.")
+        if "--sky-only" in sys.argv: return
         col_alias_p = SKY_DIR / "SkyFortress_COL.xml"
         assert col_alias_p.read_bytes() == sky_col_alias, f"Outdated col: {col_alias_p}"
         print(f"CHECK PASS: {col_alias_p.name} ({len(sky_col_alias)}B) matches.")
@@ -601,6 +624,7 @@ def main():
         col_p.write_bytes(col_b)
         print(f"GENERATED: {mesh_p} ({len(mesh_b)}B, {note})")
         print(f"GENERATED: {col_p} ({len(col_b)}B)")
+    if "--sky-only" in sys.argv: return
     col_alias_p = SKY_DIR / "SkyFortress_COL.xml"
     col_alias_p.write_bytes(sky_col_alias)
     print(f"GENERATED: {col_alias_p} ({len(sky_col_alias)}B)")
