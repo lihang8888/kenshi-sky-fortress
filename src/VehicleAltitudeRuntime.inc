@@ -123,7 +123,7 @@
             if(!g_vehicleControl.active() || !DeckCharacterActive() || !DriverPlayable() || !g_groundReady)
             { AltitudeNotice(L"请先接管飞艇，等待甲板与地形就绪");return; }
             if(GangwayOpen() && !GangwayBusy() && GangwayCrewBlockingRetract())
-            { AltitudeNotice(L"舷梯上还有队员，请等队员离开梯道后再升空");return; }
+            return;
             g_pendingTakeoffAfterPrep=true;
             if(GangwayOpen() && !GangwayBusy()) ToggleGangway(NULL);
             if(StationLocked() && StationCancelRequested()) ToggleStation(NULL);
@@ -317,7 +317,6 @@
                     if(GangwayCrewBlockingRetract())
                     {
                         g_pendingTakeoffAfterPrep=false;
-                        AltitudeNotice(L"舷梯上还有队员，已暂停自动升空");
                         RefreshDriver();
                     }
                     else

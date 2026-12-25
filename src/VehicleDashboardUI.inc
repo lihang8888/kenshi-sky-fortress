@@ -98,7 +98,9 @@
     }
     void CreateVehicleDashboard(MyGUI::Gui* gui,const MyGUI::IntSize& view)
     {
-        const int barW=(std::min)(868,view.width-16),barH=42;
+        const VehicleHudPolicy::BridgeLayout hud(view.width);
+        const int barW=hud.width,barH=hud.height;
+        const int drawerW=(std::min)(868,view.width-16),drawerX=(view.width-drawerW)/2;
         const int barX=(std::max)(8,(view.width-barW)/2),barY=8;
         const MyGUI::Colour background(0.055f,0.075f,0.095f),card(0.09f,0.12f,0.15f),white(0.96f,0.98f,1),muted(0.73f,0.8f,0.85f);
 
@@ -106,44 +108,44 @@
         g_hudBar=gui->createWidget<MyGUI::Widget>("WhiteSkin",barX,barY,barW,barH,MyGUI::Align::Default,"Window","FloatingBaseBridgePill");
         g_hudBar->setColour(background);
         g_hudAccent=HudPanel(g_hudBar,0,0,barW,3,MyGUI::Colour(0.25f,0.34f,0.40f));
-        g_hudModeBtn=HudButton(g_hudBar,6,6,108,30,L"○ 接管飞艇",ToggleShipCommandMode,true);
+        g_hudModeBtn=HudButton(g_hudBar,hud.mode,6,108,30,L"○ 接管飞艇",ToggleShipCommandMode,true);
         SetHudButtonFont(g_hudModeBtn,15);
-        g_hudTelemetry=HudText(g_hudBar,118,8,72,26,L"0.0mph",15,white);
-        g_hudTelemetry->setTextAlign(MyGUI::Align::Right|MyGUI::Align::VCenter);
-        HudPanel(g_hudBar,193,13,1,16,MyGUI::Colour(0.24f,0.34f,0.42f));
-        g_hudHeadingText=HudText(g_hudBar,196,8,40,26,L"000°",15,white);
+        g_hudTelemetry=HudText(g_hudBar,hud.speed,8,hud.SpeedWidth,26,L"0.0mph",15,white);
+        g_hudTelemetry->setTextAlign(MyGUI::Align::Center);
+        HudPanel(g_hudBar,hud.heading-7,13,1,16,MyGUI::Colour(0.24f,0.34f,0.42f));
+        g_hudHeadingText=HudText(g_hudBar,hud.heading,8,hud.HeadingWidth,26,L"000°",15,white);
         g_hudHeadingText->setTextAlign(MyGUI::Align::Center);
-        HudPanel(g_hudBar,238,13,1,16,MyGUI::Colour(0.24f,0.34f,0.42f));
-        g_hudClimbText=HudText(g_hudBar,241,8,18,26,L"—",15,muted);
+        HudPanel(g_hudBar,hud.trend-7,13,1,16,MyGUI::Colour(0.24f,0.34f,0.42f));
+        g_hudClimbText=HudText(g_hudBar,hud.trend,8,hud.TrendWidth,26,VehicleHudPolicy::TrendLabel(0),15,muted);
         g_hudClimbText->setTextAlign(MyGUI::Align::Center);
-        g_hudAltText=HudText(g_hudBar,260,8,68,26,L"—",15,white);
+        g_hudAltText=HudText(g_hudBar,hud.alt,8,hud.AltWidth,26,L"—",15,white);
         g_hudAltText->setTextAlign(MyGUI::Align::Left|MyGUI::Align::VCenter);
-        g_takeoffButton=HudButton(g_hudBar,334,6,68,30,L"升空",ToggleTakeoff);
+        g_takeoffButton=HudButton(g_hudBar,hud.controls+0,hud.buttonY,68,30,L"升空",ToggleTakeoff);
         SetHudButtonFont(g_takeoffButton,15);
-        g_gangwayButton=HudButton(g_hudBar,406,6,92,30,L"放下舷梯",ToggleGangway);
+        g_gangwayButton=HudButton(g_hudBar,hud.controls+72,hud.buttonY,92,30,L"放下舷梯",ToggleGangway);
         SetHudButtonFont(g_gangwayButton,15);
         g_gangwayButton->setVisible(false);
-        g_hudSpeedBtn=HudButton(g_hudBar,406,6,92,30,L"巡航8.9 ▾",ToggleHudSpeedMenu);
+        g_hudSpeedBtn=HudButton(g_hudBar,hud.controls+72,hud.buttonY,92,30,L"巡航8.9 ▾",ToggleHudSpeedMenu);
         SetHudButtonFont(g_hudSpeedBtn,15);
-        g_hudAltBtn=HudButton(g_hudBar,502,6,88,30,L"中空55m ▾",ToggleHudAltMenu);
+        g_hudAltBtn=HudButton(g_hudBar,hud.controls+168,hud.buttonY,88,30,L"中空55m ▾",ToggleHudAltMenu);
         SetHudButtonFont(g_hudAltBtn,15);
-        g_hudBrakeBtn=HudButton(g_hudBar,594,6,50,30,L"刹车",DashboardBrake);
+        g_hudBrakeBtn=HudButton(g_hudBar,hud.controls+260,hud.buttonY,50,30,L"刹车",DashboardBrake);
         SetHudButtonFont(g_hudBrakeBtn,15);
-        g_hudCamBtn=HudButton(g_hudBar,648,6,84,30,L"自由镜头",ToggleVehicleCameraFollow);
+        g_hudCamBtn=HudButton(g_hudBar,hud.controls+314,hud.buttonY,84,30,L"自由镜头",ToggleVehicleCameraFollow);
         SetHudButtonFont(g_hudCamBtn,15);
         g_cameraFollowButton=g_hudCamBtn;
-        g_centerButton=HudButton(g_hudBar,736,6,50,30,L"回中",DashboardCenter);
+        g_centerButton=HudButton(g_hudBar,hud.controls+402,hud.buttonY,50,30,L"回中",DashboardCenter);
         SetHudButtonFont(g_centerButton,15);
-        g_hudExpandBtn=HudButton(g_hudBar,790,6,72,30,L"更多 ▾",ToggleDriveWindow);
+        g_hudExpandBtn=HudButton(g_hudBar,hud.controls+456,hud.buttonY,72,30,L"更多 ▾",ToggleDriveWindow);
         SetHudButtonFont(g_hudExpandBtn,15);
         g_hudBar->setVisible(false);
 
         // Layer 2: Unified Secondary Drawer (Left: 4-way fine-control D-pad, Right: 2 feature rows)
         const int dashY=barY+barH+4,dashH=152;
-        const int dx=(std::max)(0,(barW-820)/2);
-        g_driveWindow=gui->createWidget<MyGUI::Widget>("WhiteSkin",barX,dashY,barW,dashH,MyGUI::Align::Default,"Window","FloatingBaseDriverWindow");
+        const int dx=(std::max)(0,(drawerW-820)/2);
+        g_driveWindow=gui->createWidget<MyGUI::Widget>("WhiteSkin",drawerX,dashY,drawerW,dashH,MyGUI::Align::Default,"Window","FloatingBaseDriverWindow");
         g_driveWindow->setColour(background);
-        HudPanel(g_driveWindow,0,0,barW,2,MyGUI::Colour(0.14f,0.30f,0.38f));
+        HudPanel(g_driveWindow,0,0,drawerW,2,MyGUI::Colour(0.14f,0.30f,0.38f));
 
         // Left zone: 4-way fine-control D-pad + center brake
         HudPanel(g_driveWindow,8+dx,8,206,104,card);
@@ -209,9 +211,9 @@
         g_advDiagText=HudText(g_driveWindow,224+dx,92,588,18,L"甲板与视角状态",12,muted);
 
         // Footer strip
-        HudPanel(g_driveWindow,8,116,barW-16,1,MyGUI::Colour(0.16f,0.26f,0.34f));
-        g_driveStatus=HudText(g_driveWindow,10,121,barW-320,24,(L"按 "+g_hotkeyToggle.label+L" 接管飞艇 · "+g_hotkeyFocus.label+L" 回到飞艇").c_str(),14,white);
-        g_driveHelp=HudText(g_driveWindow,barW-308,123,300,20,(g_hotkeyToggle.label+L" 切换指令 · "+g_hotkeyFocus.label+L" 返回飞艇").c_str(),12,muted);
+        HudPanel(g_driveWindow,8,116,drawerW-16,1,MyGUI::Colour(0.16f,0.26f,0.34f));
+        g_driveStatus=HudText(g_driveWindow,10,121,drawerW-320,24,(L"按 "+g_hotkeyToggle.label+L" 接管飞艇 · "+g_hotkeyFocus.label+L" 回到飞艇").c_str(),14,white);
+        g_driveHelp=HudText(g_driveWindow,drawerW-308,123,300,20,(g_hotkeyToggle.label+L" 切换指令 · "+g_hotkeyFocus.label+L" 返回飞艇").c_str(),12,muted);
         g_driveHelp->setTextAlign(MyGUI::Align::Right|MyGUI::Align::VCenter);
         g_driveWindow->setVisible(false);
         g_driveLauncher=NULL;
@@ -239,7 +241,7 @@
         const int diagY=(std::min)(view.height-diagH-12,dashY+dashH+12);
         g_diagStatusWindow=gui->createWidget<MyGUI::Window>("Kenshi_WindowCX",diagX,diagY,diagW,diagH,
             MyGUI::Align::Default,"Window","FloatingBaseDiagStatusWindow");
-        g_diagStatusWindow->setCaption(MyGUI::UString(L"船体状态与异常诊断 · 0.0.46.204"));
+        g_diagStatusWindow->setCaption(MyGUI::UString(L"船体状态与异常诊断 · 0.0.46.224"));
         g_diagStatusWindow->setMinSize(diagW,diagH);
         g_diagStatusWindow->setMaxSize(diagW,diagH);
         MyGUI::Widget* diagClient=g_diagStatusWindow->getClientWidget();
@@ -270,7 +272,7 @@
         g_diagStatusWindow->eventWindowButtonPressed+=MyGUI::newDelegate(DiagStatusWindowButton);
         g_diagStatusWindow->setVisible(false);
         // Layer 1a: Explicit Speed Tier Dropdown (created last so it paints above all drawers)
-        g_hudSpeedMenu=gui->createWidget<MyGUI::Widget>("WhiteSkin",barX+393,barY+barH+2,118,104,MyGUI::Align::Default,"Window","FloatingBaseSpeedMenu");
+        g_hudSpeedMenu=gui->createWidget<MyGUI::Widget>("WhiteSkin",barX+hud.controls+59,barY+barH+2,118,104,MyGUI::Align::Default,"Window","FloatingBaseSpeedMenu");
         g_hudSpeedMenu->setColour(background);
         HudPanel(g_hudSpeedMenu,0,0,118,2,MyGUI::Colour(0.18f,0.62f,0.78f));
         ClickHandler speedHandlers[3]={SelectHudSpeedTier0,SelectHudSpeedTier1,SelectHudSpeedTier2};
@@ -283,7 +285,7 @@
         g_hudSpeedMenu->setVisible(false);
         g_hudSpeedMenuVisible=false;
         // Layer 1b: Explicit Altitude Tier Dropdown + ±5m Fine Nudge (created last so it paints above all drawers)
-        g_hudAltMenu=gui->createWidget<MyGUI::Widget>("WhiteSkin",barX+488,barY+barH+2,116,138,MyGUI::Align::Default,"Window","FloatingBaseAltMenu");
+        g_hudAltMenu=gui->createWidget<MyGUI::Widget>("WhiteSkin",barX+hud.controls+154,barY+barH+2,116,138,MyGUI::Align::Default,"Window","FloatingBaseAltMenu");
         g_hudAltMenu->setColour(background);
         HudPanel(g_hudAltMenu,0,0,116,2,MyGUI::Colour(0.18f,0.62f,0.78f));
         ClickHandler menuHandlers[3]={SelectHudAltTier0,SelectHudAltTier1,SelectHudAltTier2};

@@ -148,15 +148,21 @@ namespace DeckCharacterPolicy
 
     // Only the original exception can reach the retry handler. DeckGroup
     // replaces it with a hard failure if any restore operation failed.
-    struct RetryTurnContact {};
-    struct TurnRetryBudget
+    struct RetryContact
+    {
+        enum Reason { Turn, Floor, LostFace, TurnSurface, FloorSurface } reason;
+        explicit RetryContact(Reason why=Turn):reason(why) {}
+    };
+    struct ContactRetryBudget
     {
         unsigned int voyage,shift,count;
-        TurnRetryBudget():voyage(0),shift(0),count(0) {}
+        ContactRetryBudget():voyage(0),shift(0),count(0) {}
+        bool available(unsigned int trip,unsigned int step) const
+        { return voyage!=trip || shift!=step || count<2; }
         bool take(unsigned int trip,unsigned int step)
         {
+            if(!available(trip,step)) return false;
             if(voyage!=trip || shift!=step) { voyage=trip;shift=step;count=0; }
-            if(count>=2) return false;
             ++count;return true;
         }
     };

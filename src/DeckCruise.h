@@ -86,6 +86,35 @@ namespace DeckCruise
         return (std::min)(STEP,0.7/(std::max)(1.0,bound));
     }
 
+    // A bow gunner can lose the scene ray on every long sweep even though
+    // the smaller retry succeeds. Retain only a displacement limit. Never
+    // reuse a hit, change the retry count or grant permission to move.
+    class BowSweep
+    {
+        unsigned int voyage,step,index,serial,face,stable;
+        double limit;
+    public:
+        BowSweep():voyage(0),step(0),index(0),serial(0),face(~0U),stable(0),limit(14.5) {}
+        double span(unsigned int trip) const { return voyage==trip?limit:14.5; }
+        void rolledBack(unsigned int trip,unsigned int shift,unsigned int person,
+                        unsigned int identity,unsigned int key)
+        {
+            if(key==~0U) return;
+            if(trip!=voyage) { *this=BowSweep();voyage=trip; }
+            const bool same=face==key && index==person && serial==identity;
+            // A second attempt at the same shift is still one incident.
+            if((same && shift!=step && shift-step<=8) || limit<14.5)
+                limit=(std::max)(.5,(std::min)(2.0,limit*.5));
+            index=person;serial=identity;face=key;step=shift;stable=0;
+        }
+        void committed(unsigned int trip,unsigned int shift)
+        {
+            if(trip!=voyage || limit>=14.5 || shift==step) return;
+            // Open the window gradually, only after full crew commits.
+            if(++stable>=12) { limit=(std::min)(14.5,limit*1.5);stable=0; }
+        }
+    };
+
     // No catch-up debt after a stall or budget exhaustion. Bounds apply both
     // to simulated time and complete all-passenger transactions per frame.
     class Clock
@@ -94,8 +123,9 @@ namespace DeckCruise
         unsigned int m_steps;
         bool m_limited;
     public:
+        BowSweep bow;
         Clock():m_remainder(0),m_dropped(0),m_steps(0),m_limited(false) {}
-        void reset() { m_remainder=m_dropped=0;m_steps=0;m_limited=false; }
+        void reset() { bow=BowSweep();m_remainder=m_dropped=0;m_steps=0;m_limited=false; }
         void begin(double realElapsed,double multiplier,bool paused)
         {
             m_steps=0;m_limited=false;
@@ -124,7 +154,7 @@ namespace DeckCruise
         // Reserve one interval for a single swept world transaction. Integrate
         // steering at SafeStep resolution inside the interval, without rebuilding
         // the room, character and physics snapshots for each integration slice.
-        double takeFlight(double speed,double yawRate,double radius,bool steering,double verticalRate=0.0)
+        double takeFlight(double speed,double yawRate,double radius,bool steering,double verticalRate=0.0,unsigned int retries=0,unsigned int trip=0)
         {
             if(m_remainder<0.001 || !_finite(speed) || speed<0 || !_finite(radius) || radius<0 || !_finite(yawRate)) return 0;
             if(m_steps>=MAX_SUBSTEPS) { discard();return 0; }
@@ -132,12 +162,37 @@ namespace DeckCruise
             const double vRate=(verticalRate>0.0 && _finite(verticalRate))?verticalRate:0.0;
             const double angular=steering?(std::max)(fabs(yawRate),DeckYaw::MaxRate(speed,radius))+DeckYaw::EffectiveAccel(radius)*horizon:0;
             const double rate=(std::max)(1.0,sqrt(speed*speed+vRate*vRate)+ACCELERATION*horizon+angular*radius);
-            const double dt=(std::min)(m_remainder,(std::min)(horizon,14.5/rate));
+            // A repeated scene miss near a turning bow is often caused by
+            // testing the same large step against an older broad phase.
+            // Subdivide only after rollback. Reserve unused time for the
+            // next validated substep under the normal per-frame budget.
+            const double span=(std::min)(bow.span(trip),retries==0?14.5:(retries==1?2.0:.5));
+            const double dt=(std::min)(m_remainder,(std::min)(horizon,span/rate));
             m_remainder-=dt;++m_steps;return dt;
         }
         bool limited() const { return m_limited; }
         double dropped() const { return m_dropped; }
     };
+
+    enum RegionState { RegionReady, InvalidBounds, OutsideMap, RequestLimit, ZonePending,
+                       StreamUnavailable, GridPending, GroundPending };
+    inline const char* RegionReason(RegionState state)
+    {
+        switch(state)
+        {
+            case RegionReady:return "ready";
+            case InvalidBounds:return "bounds";
+            case OutsideMap:return "outside_map";
+            case RequestLimit:return "limit";
+            case ZonePending:return "zone";
+            case StreamUnavailable:return "stream";
+            case GridPending:return "grid";
+            case GroundPending:return "ground";
+            default:return "unknown";
+        }
+    }
+    inline bool CanWait(RegionState state)
+    { return state==ZonePending || state==GridPending || state==GroundPending; }
 
     class Controller
     {
@@ -150,11 +205,13 @@ namespace DeckCruise
         bool m_evading;
         double m_riseUsed,m_holdDistance;
         Vector m_lastClimb;
-        void resetEscape() { m_evading=false;m_riseUsed=m_holdDistance=0; }
+        Vector m_corridor;
+        double m_corridorRadius;
+        void resetRouteGuards() { m_corridorRadius=0;m_evading=false;m_riseUsed=m_holdDistance=0; }
         double sinceClimb(const Vector& p) const
         { return Length(Vector(p.x-m_lastClimb.x,0,p.z-m_lastClimb.z)); }
     public:
-        Controller():m_mode(DeckDrive::STOPPED),m_braking(false),m_altitude(false),m_smoothVertical(false),m_gear(0),m_altitudeGoal(0),m_verticalLimit(LIFT_SPEED),m_speed(DEFAULT_SPEED),m_distance(0),m_travelled(0) { resetEscape(); }
+        Controller():m_mode(DeckDrive::STOPPED),m_braking(false),m_altitude(false),m_smoothVertical(false),m_gear(0),m_altitudeGoal(0),m_verticalLimit(LIFT_SPEED),m_speed(DEFAULT_SPEED),m_distance(0),m_travelled(0) { resetRouteGuards(); }
         DeckDrive::Mode mode() const { return m_mode; }
         bool active() const { return m_mode!=DeckDrive::STOPPED || m_altitude; }
         bool continuous() const { return m_mode==DeckDrive::MANUAL && !m_braking; }
@@ -174,6 +231,23 @@ namespace DeckCruise
         const Vector& velocity() const { return m_velocity; }
         double remaining() const { return continuous() || m_braking?0:Length(m_goal-m_position); }
         bool evading() const { return m_evading; }
+        // Retain the original forecast footprint even after velocity goes to zero.
+        // There is no second queued command to resurrect after a stop or retarget.
+        bool waitingForRegion() const { return m_corridorRadius>0; }
+        const Vector& corridor() const { return m_corridor; }
+        double corridorRadius() const { return m_corridorRadius; }
+        bool waitForRegion(RegionState state,const Vector& center,double radius)
+        {
+            if(!CanWait(state) || m_mode!=DeckDrive::DESTINATION || m_braking || m_evading ||
+               !center.finite() || !_finite(radius) || radius<=0) return false;
+            m_velocity=Vector();m_corridor=center;m_corridorRadius=radius;
+            return true;
+        }
+        bool releaseRegion(RegionState state)
+        {
+            if(!waitingForRegion() || state!=RegionReady) return false;
+            m_corridorRadius=0;return true;
+        }
         bool holdClearance() const
         { return m_mode==DeckDrive::DESTINATION && (m_evading || (m_holdDistance>0 && sinceClimb(m_position)<m_holdDistance)); }
         // Drop the uncommitted step but keep the horizontal destination.
@@ -195,10 +269,10 @@ namespace DeckCruise
             if(m_position.y>=m_altitudeGoal-1e-7) { m_evading=m_altitude=false;m_velocity=Vector(); }
             else m_velocity=Vector(0,rate,0);
         }
-        void stop() { resetEscape();m_altitude=false;m_mode=DeckDrive::STOPPED;m_braking=false;m_velocity=Vector(); }
+        void stop() { resetRouteGuards();m_altitude=false;m_mode=DeckDrive::STOPPED;m_braking=false;m_velocity=Vector(); }
         void brake()
         {
-            resetEscape();
+            resetRouteGuards();
             m_velocity.y=0;
             if(!active()) return;
             m_altitude=false;m_braking=true;m_mode=DeckDrive::MANUAL;m_direction=Vector();
@@ -227,7 +301,7 @@ namespace DeckCruise
             if(!origin.finite() || !_finite(worldY) || fabs(worldY)>100000 || !_finite(limit) || limit<=0 || limit>maxAllowed) return false;
             if(active()) reconcile(origin);else m_position=origin;
             m_altitudeGoal=worldY;m_verticalLimit=limit;m_altitude=true;m_smoothVertical=terrainClimb;m_braking=false;
-            if(only) { resetEscape();m_mode=DeckDrive::STOPPED;m_direction=Vector(); }
+            if(only) { resetRouteGuards();m_mode=DeckDrive::STOPPED;m_direction=Vector(); }
             if(m_mode==DeckDrive::DESTINATION) m_goal.y=worldY;
             return true;
         }
@@ -258,7 +332,7 @@ namespace DeckCruise
             const bool retain=active() && Length(origin-m_position)<0.1;
             if(!retain) m_velocity=Vector();
             if(retain) reconcile(origin);else m_position=origin;
-            resetEscape();m_gear=0;m_mode=mode;m_braking=false;m_goal=goal;m_direction=direction;
+            resetRouteGuards();m_gear=0;m_mode=mode;m_braking=false;m_goal=goal;m_direction=direction;
             m_speed=speed;m_distance=distance;m_travelled=0;return true;
         }
         // Direct driving supplies bounded world velocity; vertical and forward
@@ -269,12 +343,12 @@ namespace DeckCruise
             if(!active()) m_velocity=Vector();
             if(m_evading) cancelAltitude();
             reconcile(origin);
-            resetEscape();m_mode=DeckDrive::MANUAL;m_braking=false;
+            resetRouteGuards();m_mode=DeckDrive::MANUAL;m_braking=false;
             m_direction=wanted*(1.0/m_speed);
         }
         bool tick(double dt,bool paused,Vector& next,double radius=0.0)
         {
-            if(!active() || paused || !_finite(dt) || dt<=0) return false;
+            if(!active() || waitingForRegion() || paused || !_finite(dt) || dt<=0) return false;
             if(dt>STEP) dt=STEP;
             const double accel=EffectiveAcceleration(radius),decel=EffectiveBraking(radius);
             Vector desired;
@@ -335,7 +409,7 @@ namespace DeckCruise
         {
             headingError=0;
             if(m_mode!=DeckDrive::DESTINATION || m_braking || !canYaw) return tick(dt,paused,next,radius);
-            if(!active() || paused || !_finite(dt) || dt<=0) return false;
+            if(!active() || waitingForRegion() || paused || !_finite(dt) || dt<=0) return false;
             if(dt>STEP) dt=STEP;
             const double accel=EffectiveAcceleration(radius),decel=EffectiveBraking(radius);
             Vector desired;
@@ -426,12 +500,18 @@ namespace DeckCruise
         Vector& next,double& yaw,unsigned int& slices)
     {
         next=origin;yaw=0;slices=0;
+        if(ship.waitingForRegion()) return false;
         if(!_finite(seconds) || seconds<=0 || seconds>0.221 || !origin.finite() || !forward.finite()) return false;
         while(seconds>1e-9 && (ship.active() || steer.active()))
         {
             const double usedEnvelope=Length(next-origin)+radius*fabs(yaw);
             if(usedEnvelope>=14.8) break;
-            const double angular=(std::max)(fabs(steer.rate()),DeckYaw::MaxRate(ship.horizontalSpeed(),radius));
+            // A pure lift with neutral helm cannot rotate. Reserving a full
+            // hover turn here exhausted 64 slices on large hulls while the
+            // outer clock correctly reserved only vertical travel.
+            const bool liftOnly=ship.mode()==DeckDrive::STOPPED && ship.altitudeActive() &&
+                ship.horizontalSpeed()==0 && !steer.active() && steer.rate()==0;
+            const double angular=liftOnly?0:(std::max)(fabs(steer.rate()),DeckYaw::MaxRate(ship.horizontalSpeed(),radius));
             const double dt=(std::min)(seconds,SafeStep(ship.actualSpeed(),angular,radius));
             if(dt<=0 || ++slices>64) return false;
             const double stepBound=(ship.actualSpeed()+angular*radius+2.0)*dt;

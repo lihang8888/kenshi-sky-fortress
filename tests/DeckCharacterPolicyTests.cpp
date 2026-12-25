@@ -53,7 +53,7 @@ static void CheckTurnSupport()
         Require(NearbyTurnFace(far,p)==~0U && far.calls==9,"out-of-range face");
         Require(NearbyTurnFace(high,p)==~0U,"wrong level");
     }
-    TurnRetryBudget budget;
+    ContactRetryBudget budget;
     Require(budget.take(1,8) && budget.take(1,8) && !budget.take(1,8),"retry loop");
     Require(budget.take(1,9) && budget.take(1,9) && budget.take(2,9),"new step or trip");
 }

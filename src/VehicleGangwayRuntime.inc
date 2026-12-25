@@ -12,6 +12,7 @@
         float deferredHandoffTimer, deferredHandoffElapsed;
         bool navObservedBusy, globalRebakePending;
         unsigned int interiorRebakes;
+        VehicleStairTower::InteriorQueue interiorQueue;
         unsigned long long lastGlobalNavFp;
         VehicleStairTower::Plan plan;
         std::vector<NxActor*> actors;
@@ -112,14 +113,12 @@
             p.y < plan.minBounds.y - 10.0f || p.y > plan.maxBounds.y + 16.0f)
             return false;
         // Exclude characters already standing squarely on main deck or ground past exit.
-        const physHit trace = m->getLastGroundTraceResultMT();
         if(ship && PointInsideVehicleDeckXZ(ship, p, 2.0) && fabs(p.y - plan.deckEntry.y) <= 8.0)
             return false;
         const double groundDistSq = (p.x - plan.groundExit.x) * (p.x - plan.groundExit.x) +
             (p.z - plan.groundExit.z) * (p.z - plan.groundExit.z);
         if(groundDistSq <= 14.0 * 14.0 && fabs(p.y - plan.groundExit.y) <= 6.0) return false;
-        (void)trace;
-        return true;
+        return VehicleStairTower::OnWalkSurface(plan,Vector(p.x,p.y,p.z));
     }
 
     void SettleStairCharacters(Building* ship, const VehicleStairTower::Plan& plan)
@@ -319,10 +318,14 @@
             allSeeds,
             plan.slabs);
 
-        // Single localized global navmesh generate first; interiors drain serially afterward.
+        // One area request first. Keep its seeds until the area worker drains.
+        g_ramp.interiorQueue=VehicleStairTower::InteriorQueue();
         ou->navmesh->generate(combined);
 
         g_ramp.phase = RAMP_BUILDING_NAV;
+        // Gangway handoff changes which surfaces the player can walk onto.
+        const DeckMembers priorCrew=NativeDeckCharacter::registry.all();
+        for(size_t i=0;i<priorCrew.size();++i) priorCrew[i]->envelope.clear();
         g_ramp.unfoldProgress = 0.0f;
         g_ramp.waitTimer = 0.0f;
         g_ramp.stepTimer = 0.0f;
@@ -511,6 +514,13 @@
             g_ramp.plan = VehicleStairTower::Plan();
             ++g_ramp.visualVersion;
         }
+        // Reset/load tears down this world. Do not enqueue a public rebuild
+        // or reattach passengers to a private mesh that is about to be freed.
+        if(immediate && !settle)
+        {
+            Record("VEHICLE_STAIR_RESET reattach=0 rebuild=0");
+            return;
+        }
         RefreshPublicNavIsolation(b);
         const Ogre::Aabb retractBounds = ValidBounds(savedCombinedBounds) ? savedCombinedBounds : savedBounds;
         if(!settle && wasWalkable && WorldLive() && !ou->isLoadingFromASaveGame() && ou->navmesh && ValidBounds(retractBounds))
@@ -629,20 +639,11 @@
 
     void ToggleGangwayFromWinch(Building* winch)
     {
+        if(GangwayOpen()) Record("VEHICLE_STAIR_RETRACT_REQUEST");
         if(GangwayBusy()) { FreeFlightNotice(GangwayRetracting()?L"正在收起舷梯，请稍候":L"正在放下舷梯并重建导航，请稍候"); return; }
         if(GangwayOpen())
         {
-            Building* b = g_ramp.ship.getBuilding();
-            const std::vector<hand> crew = LoadedPlayerCharacters();
-            for(size_t i = 0; i < crew.size(); ++i)
-            {
-                Character* c = crew[i].getCharacter();
-                if(FollowEligible(c) && CharacterOnStairTower(c, b, g_ramp.plan))
-                {
-                    FreeFlightNotice(L"舷梯上还有队员，请等队员离开梯道后再收回");
-                    return;
-                }
-            }
+            if(GangwayCrewBlockingRetract()) return;
             FinishStairRetractToPrivate(false, false);
             FreeFlightNotice(L"正在收起舷梯……");
             return;
@@ -669,21 +670,24 @@
         {
             Character* c = crew[i].getCharacter();
             if(FollowEligible(c) && CharacterOnStairTower(c, b, g_ramp.plan))
+            {
+                std::ostringstream ev;ev<<"VEHICLE_STAIR_BLOCKED character="<<crew[i].index<<':'<<crew[i].serial
+                    <<" position="<<c->getMovement()->getPosition()<<" port="<<g_ramp.plan.portIndex;
+                Record(ev.str());
+                AltitudeNotice((L"请先让 "+CharacterCaption(c,crew[i])+L" 离开舷梯，再收梯或升空").c_str());
                 return true;
+            }
         }
         return false;
     }
 
     void ToggleGangway(MyGUI::WidgetPtr)
     {
+        if(GangwayOpen()) Record("VEHICLE_STAIR_RETRACT_REQUEST");
         if(GangwayBusy()) { FreeFlightNotice(GangwayRetracting()?L"正在收起舷梯，请稍候":L"正在放下舷梯并重建导航，请稍候"); return; }
         if(GangwayOpen())
         {
-            if(GangwayCrewBlockingRetract())
-            {
-                FreeFlightNotice(L"舷梯上还有队员，请等队员离开梯道后再收回");
-                return;
-            }
+            if(GangwayCrewBlockingRetract()) return;
             FinishStairRetractToPrivate(false, false);
             FreeFlightNotice(L"正在收起舷梯……");
             return;
@@ -724,7 +728,7 @@
         }
         if(simDt > 0.0f && g_ramp.unfoldProgress < 1.0f)
             g_ramp.unfoldProgress = (std::min)(1.0f, g_ramp.unfoldProgress + simDt / 2.2f);
-        const bool generating = !ou->navmesh || ou->navmesh->isGenerating();
+        const bool generating = !ou->navmesh || !ou->navmesh->generator || ou->navmesh->isGenerating();
         if(generating) g_ramp.navObservedBusy = true;
         if(g_ramp.phase == RAMP_OPEN)
         {
@@ -789,30 +793,48 @@
             if(!ou->isPaused()) { g_ramp.waitTimer += dt; g_ramp.stepTimer += dt; }
             const bool physClear = ou->physics && ou->physics->queuesAreClearMT();
             const bool timedOut = g_ramp.waitTimer > 24.0f;
-            const float stepMinWait = g_ramp.pendingInteriors.empty() ? 0.90f : 0.50f;
-            const bool stepReady = (!generating && (g_ramp.navObservedBusy || g_ramp.stepTimer >= stepMinWait) && physClear);
-            if(!timedOut && stepReady && !g_ramp.pendingInteriors.empty())
+            if(timedOut && physClear && !ou->isPaused() && generating)
+            {
+                // Do not submit more jobs or publish unverified public faces
+                // after the original timeout. The open-phase handoff rechecks
+                // each person after the generator drains.
+                g_ramp.pendingInteriors.clear();
+            }
+            const bool stepReady=g_ramp.interiorQueue.ready(generating,physClear,ou->isPaused(),
+                g_ramp.navObservedBusy,g_ramp.pendingInteriors.empty(),g_ramp.stepTimer,dt);
+            if(stepReady && !g_ramp.pendingInteriors.empty())
             {
                 g_stairNavSeeds.clear();
-                while(!g_ramp.pendingInteriors.empty())
+                unsigned int posted=0;
+                while(!g_ramp.pendingInteriors.empty() && posted<VehicleStairTower::InteriorQueue::BATCH_SIZE)
                 {
-                    const hand ih = g_ramp.pendingInteriors.back();
+                    const hand ih=g_ramp.pendingInteriors.back();
                     g_ramp.pendingInteriors.pop_back();
-                    Building* ib = ih.getBuilding();
+                    Building* ib=ih.getBuilding();
                     if(!ib || !ib->myInterior || ib->isDestroyed()) continue;
+                    if(!g_shipInteriors.track(ib))
+                    { Record("VEHICLE_STAIR_INTERIOR_SKIPPED owner unavailable");continue; }
                     ou->navmesh->generate(ih);
+                    ++posted;
                     ++g_ramp.interiorRebakes;
-                    g_ramp.navObservedBusy = false;
-                    g_ramp.stepTimer = 0.0f;
                     std::ostringstream iev;
-                    iev << "VEHICLE_STAIR_INTERIOR_REBAKE building=" << ih.index << ':' << ih.serial
-                        << " remaining=" << g_ramp.pendingInteriors.size();
+                    iev<<"VEHICLE_STAIR_INTERIOR_REBAKE building="<<ih.index<<':'<<ih.serial
+                       <<" remaining="<<g_ramp.pendingInteriors.size();
                     Record(iev.str());
+                }
+                if(posted)
+                {
+                    g_ramp.interiorQueue.posted();
+                    g_ramp.navObservedBusy=ou->navmesh->isGenerating();
+                    g_ramp.stepTimer=0;
+                    std::ostringstream batch;batch<<"VEHICLE_STAIR_BATCH batch="<<g_ramp.interiorQueue.batches
+                        <<" count="<<posted<<" elapsed="<<g_ramp.waitTimer<<" remaining="<<g_ramp.pendingInteriors.size();
+                    Record(batch.str());
                     return;
                 }
             }
-            const bool ready = (stepReady && g_ramp.pendingInteriors.empty() && g_ramp.unfoldProgress >= 0.98f)
-                || (timedOut && physClear);
+            const bool ready=(stepReady || (timedOut && physClear && !ou->isPaused() && generating)) &&
+                g_ramp.pendingInteriors.empty() && g_ramp.unfoldProgress>=.98f;
             if(!ready) return;
 
             g_stairNavSeeds.clear();
@@ -889,6 +911,7 @@
                << " connected=" << (connected ? 1 : 0)
                << " clamped=" << (g_ramp.plan.clampedMaxDrop ? 1 : 0)
                << " interiorRebakes=" << g_ramp.interiorRebakes
+               << " batches=" << g_ramp.interiorQueue.batches << " elapsed=" << g_ramp.waitTimer
                << " keptPrivate=" << keptPrivate
                << " deckKey=" << deckKey << " groundKey=" << groundKey;
             if(timedOut) ev << " timeout=1";

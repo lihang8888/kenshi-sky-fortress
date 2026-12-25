@@ -1,4 +1,4 @@
-﻿FloatingBaseMovementLab (Sky Fortress / 浮空基地) 0.0.46.204
+﻿FloatingBaseMovementLab (Sky Fortress / 浮空基地) 0.0.46.224
 For Steam Kenshi 1.0.65 (64-bit) + RE_Kenshi 0.3.5
 
 ========================================================================
@@ -59,7 +59,8 @@ Ship Command Mode & Bridge Pill (top-center bar):
 - Waypoint flight: In Ship Command Mode, right-click anywhere in the 3D
   world or world map (diamond = ship, hollow diamond = destination).
   A 3D ground beacon marks the projected destination. Right-click again
-  to reroute.
+  to reroute. If the route ahead is still loading, the ship waits and
+  resumes automatically once safe. Brake to cancel the current waypoint.
 - Bridge Bar controls:
   * Takeoff / Landing (升空 / 降落): Retract gangway before takeoff;
     landing settles on 8 mooring legs (requires >= 3 legs grounded).

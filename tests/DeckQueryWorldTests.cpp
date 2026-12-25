@@ -136,15 +136,46 @@ static void Calibrated()
     MouseDistances order;
     check(q.resolve(ids,entries,objects,128,p,p,d,50,&order),"distance lost");
 }
+// A pitched floor is sampled at the current foot XZ. Navigation is
+// compared with the actual surface, independent of animation lag.
+static void RigidFloor()
+{
+    DeckSupportLayer::Floor floor;
+    floor.usable=true;floor.geometry.kind=Surface::MESH;
+    const Vector a(-40,16,536),b(-40,-48,626),c(40,16,536),d(40,-48,626);
+    check(floor.geometry.append(a,b,c) && floor.geometry.append(b,d,c),"ramp triangles");
+    floor.geometry.buildIndex();
+    const Vector feet(-20.66,-45.07,608.55);
+    double y=0;
+    check(floor.sample(feet,y) && fabs(y+35.594)<.01,"ramp under animation offset");
+    const Vector top(feet.x,y,feet.z);
+    check(DeckSupportLayer::navigable(top,top+Vector(1.4,3.1,-1.1)) &&
+        !DeckSupportLayer::navigable(top,top+Vector(0,20,0)) &&
+        !DeckSupportLayer::navigable(top,top+Vector(7,0,0)),"live navigation layer");
+    check(!floor.sample(Vector(41,-45,608),y) && !floor.sample(feet-Vector(0,220,0),y) &&
+        !floor.sample(feet+Vector(0,40,0),y),"unsupported or wrong floor");
+    DeckRigid::Matrix unit={{1,0,0,0,1,0,0,0,1}};
+    floor.axes=unit;
+    check(floor.poseMatches(Vector(),unit) && !floor.poseMatches(Vector(0,1,0),unit) &&
+        !floor.poseMatches(Vector(),unit.rotated(DeckRigid::Transform(Vector(),Vector(),.1))),"shape slip");
+    floor.usable=false;check(!floor.sample(feet,y),"retired collider");
+    puts("PASS rigid floor: stairs, height separation, edge, drift and invalidation");
+}
 static void Floors()
 {
     DeckSupportLayer::Atlas a;DeckSupportLayer::Contact c;
-    a.reset(88);c.generation=a.generation;c.frame=42;c.face=3;c.shift=4;c.floor=2;
+    a.reset(88);c.generation=a.generation;c.face=3;c.shift=4;c.floor=2;
     c.feet=Vector(10,2,4);c.y=2;
-    check(c.matches(a,42,4,3,2,c.feet) && c.agrees(2.01,2.005),"support");
-    check(!c.matches(a,43,4,3,2,c.feet) && !c.matches(a,42,4,3,1,c.feet) &&
-        !c.matches(a,42,4,3,2,c.feet+Vector(.05,0,0)) && !c.agrees(2.02,1.98),"cross-frame, layer, motion or error");
-    a.reset(89);check(!c.matches(a,42,4,3,2,c.feet),"stale token");
+    check(c.current(a,4,3,2) && c.unchanged(c.feet) && c.agrees(2.01,2.005),"support");
+    check(!c.current(a,5,3,2),"step mismatch");
+    check(!c.current(a,4,4,2) && !c.current(a,4,3,1) &&
+        !c.unchanged(c.feet+Vector(.05,0,0)) && !c.agrees(2.02,1.98),"face, layer, motion or error");
+    a.reset(89);check(!c.current(a,4,3,2),"stale token");
+    DeckSupportLayer::Audit audit;
+    audit.observe(1);audit.observe(1);check(audit.due(),"same frame promoted");
+    audit.observe(2);check(!audit.due(),"independent observation not counted");
+    audit.uses=7;check(audit.due(),"expired audit");
+    audit=DeckSupportLayer::Audit();check(audit.due(),"credit after disagreement");
 }
 static void vessel()
 {
@@ -189,6 +220,6 @@ static void vessel()
 }
 int main()
 {
-    try { LocalWorld();Calibrated();Floors();vessel();puts("PASS ship query world: 64 fixtures, 640 facets, normals, occlusion, budgets, support and invalidation");return 0; }
+    try { LocalWorld();Calibrated();Floors();RigidFloor();vessel();puts("PASS ship query world: 64 fixtures, 640 facets, normals, occlusion, budgets, support and invalidation");return 0; }
     catch(const std::exception& e) { printf("FAIL local scene: %s\n",e.what());return 1; }
 }

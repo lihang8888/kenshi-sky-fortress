@@ -10,6 +10,24 @@ int main()
 {
     try
     {
+        for(int view=600;view<=3840;++view)
+        {
+            BridgeLayout hud(view);
+            Check(hud.width<=view-16 && hud.mode+108<=hud.speed &&
+                hud.speed+hud.SpeedWidth+14<=hud.heading &&
+                hud.heading+hud.HeadingWidth+14<=hud.trend &&
+                hud.trend+hud.TrendWidth<=hud.alt && hud.alt+hud.AltWidth<=hud.width,
+                "instruments overflow");
+            Check(hud.controls+528<=hud.width-6 && hud.buttonY+30<=hud.height-6 &&
+                (hud.buttonY>=40 || hud.alt+hud.AltWidth+8<=hud.controls),
+                "control strip overlaps instruments");
+            Check(hud.controls+59+118<=hud.width && hud.controls+154+116<=hud.width,
+                "dropdown clipping");
+        }
+        Check(TrendLabel(1)[0]==L'^' && TrendLabel(-1)[0]==L'v' &&
+              TrendLabel(0)[0]==L'-' && !TrendLabel(1)[1] && !TrendLabel(-1)[1] && !TrendLabel(0)[1],
+              "ASCII climb, descent and level indicators");
+        std::puts("PASS 219 HUD widths 600-3840, speed/heading margins, trend and dropdowns");
         // Status classification (all 7 outcomes + warning priority)
         Check(ClassifyStatus(true, true, true, true, true, true) == STATUS_WARNING, "warning takes highest priority");
         Check(ClassifyStatus(false, true, false, false, false, false) == STATUS_UNMANNED, "no pilot -> unmanned");

@@ -12,6 +12,22 @@ int main()
 {
     try
     {
+        CoverageReview review;
+        std::vector<size_t> gap(1,7);
+        Check(!review.sample(14,gap,true,true,true) && !review.sample(14,gap,true,true,true) &&
+            review.sample(14,gap,true,true,true),"207 / 204 stable peripheral gap");
+        Check(!review.sample(14,gap,false,true,true) && !review.sample(14,gap,true,true,true),
+            "pending zone must restart review");
+        Check(!review.sample(14,gap,true,false,true) && !review.sample(14,gap,true,true,false),
+            "unverified destination or empty passenger set");
+        for(size_t k=0;k<8;++k)
+        {
+            gap[0]=k;
+            Check(!review.sample(14,gap,true,true,true),"moving gap");
+        }
+        gap.resize(4);
+        for(int i=0;i<5;++i) Check(!review.sample(14,gap,true,true,true),"major coverage gaps");
+        std::puts("PASS stable coverage review: small gap, changing samples, batch still running and missing passenger");
         // Regression: native outdoor creation derives Y from ground + saved offset.
         // The 0.0.5 trace requested 1708.4104 but recreated at 2508.4104.
         const double requestedY = 1708.4104;

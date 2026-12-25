@@ -90,6 +90,27 @@ namespace DeckWork
         }
     };
 
+    // Sample once a second. Never pre-empt a worker on the first
+    // observation or keep clearing a goal when supplies are unavailable.
+    struct ConstructionWatch
+    {
+        unsigned int quiet,requests;
+        ConstructionWatch():quiet(0),requests(0) {}
+        bool tick(bool claimed)
+        {
+            if(claimed) { quiet=0;requests=0;return false; }
+            if(quiet<60) ++quiet;
+            return quiet>=(requests==0?2U:requests==1?8U:60U);
+        }
+        void sent() { quiet=0;if(requests<2) ++requests; }
+    };
+    inline bool reviewBuilder(const Crew& c,bool permanent,bool combat,bool seated)
+    {
+        return permanent && c.enabled && c.assigned && !combat && !c.ordered && !c.moving &&
+            !c.choosing && !c.planning && !c.protectedState &&
+            (seated || (!c.action && !c.goal));
+    }
+
     using MovementControls::Vector;
     inline Vector local(const Vector& world,const Vector& origin,double forwardX,double forwardZ)
     {

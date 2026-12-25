@@ -561,19 +561,17 @@
         }
         if(g_hudClimbText)
         {
+            SetText(g_hudClimbText,VehicleHudPolicy::TrendLabel(verticalTrend));
             if(verticalTrend>0)
             {
-                SetText(g_hudClimbText,L"↑");
                 g_hudClimbText->setTextColour(g_avoidanceClimb?MyGUI::Colour(1.0f,0.84f,0.35f):MyGUI::Colour(0.42f,0.96f,1.0f));
             }
             else if(verticalTrend<0)
             {
-                SetText(g_hudClimbText,L"↓");
                 g_hudClimbText->setTextColour(MyGUI::Colour(0.55f,0.84f,1.0f));
             }
             else
             {
-                SetText(g_hudClimbText,L"—");
                 g_hudClimbText->setTextColour(MyGUI::Colour(0.45f,0.54f,0.60f));
             }
         }
@@ -781,7 +779,7 @@
         else if(g_vehicleSelection.phase()==VehicleSelection::FAILED) { notice=g_driveNotice.empty()?L"导航准备失败，可点【重建导航】":g_driveNotice;color=MyGUI::Colour(1,0.57f,0.42f); }
         else if(!piloted) notice=L"按 "+g_hotkeyToggle.label+L" 或点顶部状态条接管飞艇，无需船员";
         else if(!active) notice=L"正在自动准备私有甲板与乘员，请稍候";
-        else if(g_streamWaiting) notice=L"正在等待前方区域加载";
+        else if(g_streamWaiting || g_freeFlight.waitingForRegion()) notice=L"正在等待前方区域加载";
         else if(g_freeFlight.active() && g_freeFlight.mode()==DeckDrive::DESTINATION && !g_freeFlight.braking())
         {
             const double effSpeed=(std::max)(g_freeFlight.horizontalSpeed(),g_freeFlight.routeSpeed());

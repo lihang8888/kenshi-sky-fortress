@@ -5,6 +5,25 @@
 
 namespace VehicleHudPolicy
 {
+    // Keep the text instruments together. On narrow displays move the
+    // whole control strip, including both drop-down anchors, to row two.
+    struct BridgeLayout
+    {
+        enum { SpeedWidth=94, HeadingWidth=60, TrendWidth=26, AltWidth=80 };
+        int width,height,mode,speed,heading,trend,alt,controls,buttonY;
+        explicit BridgeLayout(int view)
+        {
+            const bool stacked=view<966;
+            width=stacked?540:950;height=stacked?78:42;
+            const int origin=stacked?66:0;
+            mode=origin+6;speed=origin+118;heading=origin+226;
+            trend=origin+300;alt=origin+328;
+            controls=stacked?6:416;buttonY=stacked?42:6;
+        }
+    };
+    inline const wchar_t* TrendLabel(int trend)
+    { return trend>0?L"^":(trend<0?L"v":L"-"); }
+
     enum ShipStatus
     {
         STATUS_UNMANNED = 0,

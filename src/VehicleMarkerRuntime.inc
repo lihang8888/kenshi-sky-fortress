@@ -71,7 +71,7 @@
                 std::wostringstream caption;
                 caption<<prefix<<L" "<<VehicleViewport::FormatDistance(VehicleAltitude::ToMeters(remaining));
                 if(!etaText.empty() && (vis.distanceTier>=1 || target.edge)) caption<<L" · "<<etaText;
-                if(g_streamWaiting) caption<<L" · 加载中";
+                if(g_streamWaiting || g_freeFlight.waitingForRegion()) caption<<L" · 加载中";
                 SetText(g_waypointMarker,caption.str());
                 if(g_waypointBadgeBg)
                 {

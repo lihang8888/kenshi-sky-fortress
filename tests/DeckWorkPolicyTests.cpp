@@ -12,6 +12,25 @@ static void check(bool cond,const char* reason)
 int main()
 {
     {
+        ConstructionWatch site;
+        check(!site.tick(false) && site.tick(false),"quiet construction site");
+        site.sent();
+        for(int i=0;i<7;++i) check(!site.tick(false),"no rapid reselection");
+        check(site.tick(false) && !site.tick(true) && !site.tick(false),"claim resets the timer");
+        Crew worker;
+        worker.assigned=worker.enabled=true;
+        check(reviewBuilder(worker,true,false,false),"idle builder");
+        worker.action=worker.goal=true;
+        check(!reviewBuilder(worker,true,false,false) && reviewBuilder(worker,true,false,true),"only chair rest");
+        check(!reviewBuilder(worker,false,false,true) && !reviewBuilder(worker,true,true,true),"job and combat");
+        worker.ordered=true;check(!reviewBuilder(worker,true,false,true),"manual order");
+        worker.ordered=false;worker.moving=true;check(!reviewBuilder(worker,true,false,true),"moving");
+        worker.moving=false;worker.protectedState=true;check(!reviewBuilder(worker,true,false,true),"protected");
+        worker.protectedState=false;worker.choosing=true;check(!reviewBuilder(worker,true,false,true),"choosing");
+        worker.choosing=false;worker.planning=true;check(!reviewBuilder(worker,true,false,true),"already planning");
+        worker.planning=false;worker.enabled=false;check(!reviewBuilder(worker,true,false,true),"jobs off");
+    }
+    {
         std::vector<int> parts(4,0);parts[2]=1;parts[3]=-1;
         const unsigned int face=7U<<22;
         check(workFaces(parts,7,face,face+1),"private work station");

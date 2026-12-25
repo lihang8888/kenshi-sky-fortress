@@ -9,6 +9,30 @@
 namespace VehicleStairTower
 {
     using MovementControls::Vector;
+    // Keep the initial area rebuild separate from the interior jobs.
+    // Interior requests share the native worker queue. Drain a bounded
+    // batch before posting another, never release during a busy sample.
+    struct InteriorQueue
+    {
+        enum { BATCH_SIZE=4 };
+        unsigned int batches,idleFrames;
+        float quiet;
+        InteriorQueue():batches(0),idleFrames(0),quiet(0) {}
+        void posted() { ++batches;idleFrames=0;quiet=0; }
+        bool ready(bool generating,bool physicsQuiet,bool paused,bool observed,
+                   bool last,float stepTime,float dt)
+        {
+            if(generating || !physicsQuiet || paused)
+            { quiet=0;idleFrames=0;return false; }
+            ++idleFrames;
+            quiet+=dt>0 && dt<.25f?dt:0;
+            const float fallback=last?.90f:.50f;
+            if(!batches) return observed || stepTime>=fallback;
+            // isGenerating can flicker between tasks. Wait for a stable
+            // idle interval, including when a task finishes between frames.
+            return idleFrames>=3 && quiet>=(last?.16f:.08f) && (observed || stepTime>=fallback);
+        }
+    };
     const double MIN_DROP = 20.0;
     const double MAX_DROP = 520.0;
     const double STAIR_ANGLE_RAD = 0.8726646259971648; // 50 deg (10 deg margin below Kenshi material-1 60 deg limit)
@@ -105,6 +129,30 @@ namespace VehicleStairTower
         const double pz = sp * ly + cp * lz;
         const double cy = std::cos(box.yaw), syaw = std::sin(box.yaw);
         return Vector(cy * px + syaw * pz, py, -syaw * px + cy * pz);
+    }
+
+    // Invert the same yaw and pitch used for the physical box. The
+    // world-aligned envelope also contains the ground under the whole ramp.
+    inline bool OnWalkSurface(const Plan& plan,const Vector& feet)
+    {
+        if(!plan.valid || !feet.finite()) return false;
+        for(size_t i=0;i<plan.slabs.size();++i)
+        {
+            const BoxPart& part=plan.slabs[i];
+            const Vector d=feet-part.center;
+            const double u=cos(part.yaw)*d.x-sin(part.yaw)*d.z;
+            const double w=sin(part.yaw)*d.x+cos(part.yaw)*d.z;
+            const double along=cos(part.pitch)*w-sin(part.pitch)*d.y;
+            const double normal=sin(part.pitch)*w+cos(part.pitch)*d.y-.5*part.fullSize.y;
+            if(fabs(u)>.5*part.fullSize.x+6 || fabs(along)>.5*part.fullSize.z+8 ||
+               normal < -8 || normal > 10) continue;
+            // The last part is deliberately buried for terrain stitching.
+            if(part.kind==PART_STAIR && !plan.clampedMaxDrop &&
+               (feet-plan.hingeWorld).dot(plan.outDir)>=plan.drop/STAIR_SLOPE_TAN &&
+               fabs(feet.y-plan.groundExit.y)<=6) continue;
+            return true;
+        }
+        return false;
     }
 
     inline void ComputeBounds(Plan& plan)

@@ -93,6 +93,37 @@ namespace DeckPlacementSnap
         return legacy<4?legacy:-1;
     }
 
+    // During zone load the lowered gun may already exist but still be
+    // waiting for its host. Never extend the generic deck bounding box.
+    inline bool GunUsageSlot(double x,double y,double z,bool turret,bool sky)
+    { return turret && sky && OccupiedGunSocket(x,y,z)>=0; }
+
+    // Mouse-only volume around the pedestal and upper receiver. Ray is in
+    // turret space. Limit is the nearest actual hit in world distance.
+    inline bool GunMouseDistance(double x,double y,double z,double dx,double dy,double dz,
+                                 double limit,double& distance,double& centre)
+    {
+        const double norm=dx*dx+dy*dy+dz*dz;
+        if(!FiniteDouble(norm) || std::fabs(norm-1)>.001 || !FiniteDouble(limit) ||
+           !FiniteDouble(x) || !FiniteDouble(y) || !FiniteDouble(z) || limit<=0) return false;
+        bool found=false;
+        const double heights[]={2.5,7.0};
+        const double radii[]={2.5,3.5};
+        for(int j=0;j<2;++j)
+        {
+            const double h=y-heights[j];
+            const double along=-(x*dx+h*dy+z*dz)/norm;
+            if(along<=0) continue;
+            const double a=x+along*dx,b=h+along*dy,c=z+along*dz;
+            const double chord=radii[j]*radii[j]-a*a-b*b-c*c;
+            if(chord<0) continue;
+            const double d=along-std::sqrt(chord/norm);
+            if(d>.01 && d<limit)
+            { distance=limit=d;centre=heights[j];found=true; }
+        }
+        return found;
+    }
+
     // A second live preview on the same host may not take a reserved socket.
     template<class Map,class Preview,class Host>
     bool GunSocketBusy(const Map& previews,Preview self,Host host,int socket)

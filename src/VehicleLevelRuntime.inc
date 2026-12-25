@@ -262,6 +262,15 @@
             p->isCurrentlySnapped && p->snappedTo==host);
     }
 
+    // Handles only. No collision pointers survive native re-registration.
+    struct MountedGunPick
+    {
+        hand host,gun;
+        bool bound;
+        MountedGunPick():bound(false) {}
+    };
+    MountedGunPick g_mountedGunPicks[SkyGunDeck::SocketCount];
+
     // Observe the real building and native aim axis separately. Old save
     // transforms remain authoritative; never pitch an existing child in place.
     void ReportDeckGunPose(Building* host,Building* gun,const char* phase)
@@ -271,10 +280,16 @@
         const Ogre::Vector3 p=inv*(gun->pos-host->pos);
         const int slot=DeckPlacementSnap::OccupiedGunSocket(p.x,p.y,p.z);
         if(slot<0) return;
+        if(gun->getMountedBuilding().getBuilding()==host && TemplateID(host)=="100005-FloatingBaseMovementLab.mod")
+        {
+            MountedGunPick& entry=g_mountedGunPicks[slot];
+            entry.host=host->getHandle();entry.gun=gun->getHandle();entry.bound=true;
+        }
         const Ogre::Quaternion q=inv*gun->getOrientation();
         const Ogre::Vector3 f=q*Ogre::Vector3::UNIT_Z;
         std::ostringstream ev;
         ev<<"DECK_GUN_POSE phase="<<phase<<" slot="<<slot<<" local="<<p<<" forward="<<f
+          <<" building="<<gun->getHandle().index<<':'<<gun->getHandle().serial<<" nodes="<<gun->usageNodes.count
           <<" expectedPitch="<<SkyGunDeck::PitchDegrees
           <<" poseOK="<<DeckPlacementSnap::GunPoseValid(slot,p.x,p.y,p.z,q.w,q.x,q.y,q.z,true)
           <<" mounted="<<(gun->getMountedBuilding().getBuilding()==host);

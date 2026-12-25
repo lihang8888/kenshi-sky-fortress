@@ -354,6 +354,16 @@ def report(lines, version=None):
         outputRisesInMotion=Counter(b for b,m,_ in phases if m),
         outputRisesAfterRetract=Counter(b for b,_,r in phases if r),
         openings=events['VEHICLE_STAIR_OPEN'],passageChanges=events['VEHICLE_STAIR_ROUTE'],
+        synchronization=dict(final=events['SYNC_BOUNDS_FINAL'],stable=events['SYNC_COVERAGE_STABLE'],
+            extended=events['PASSENGER_REVIEW_EXTENDED'],reviews=events['PASSENGER_REVIEW_COMPLETE'],
+            stairBatches=events['VEHICLE_STAIR_BATCH']),
+        # END is cumulative within one enrolment. Detailed path logs are rate
+        # limited, and cannot supply totals for a crew still active at EOF.
+        completedRoutes=sums('DECK_CHARACTER_END',
+            'requests accepted rejected startMiss goalMiss cachedMiss invalidGoal nativeFail supportedStart footingChecks footingVerified sameSpot'),
+        routeIssues=[r for r in events['DECK_CHARACTER_END'] if r.get('rejected','0')!='0' or
+            r.get('supportedStart','0')!='0' or r.get('sameSpot','0')!='0'],
+        footingSamples=events['DECK_FOOTING_PROBE'],
         privateHandoffs=events['VEHICLE_STAIR_PRIVATE_HANDOFF'],
         observations={k:len(events[k]) for k in ['VEHICLE_STAIR_OPEN','VEHICLE_STAIR_RETRACT',
             'VEHICLE_STAIR_HANDOFF_KEPT_PRIVATE','VEHICLE_STAIR_HANDOFF_DEFERRED_RELEASE','VEHICLE_COLLISION_STOP','DECK_CARGO_BIND','DECK_CARGO_HEIGHT','DECK_AI_PATH_IMPOSSIBLE']},
@@ -372,7 +382,7 @@ def report(lines, version=None):
         materialSweeps=events['DECK_MATERIAL_SWEEP'],
         materialTotals=sums('DECK_MATERIAL_SWEEP','passes reads shortened'),
         collision=sums('DECK_FLIGHT_COST','movedSteps selfShapes otherShapes triggerShapes incompleteQueries boundsFast boundsFallback boundsChecks boundsDisabled approachSteps busyFrames limitedFrames anchoredFeet walkingFeet'),
-        local=sums('DECK_LOCAL_COST','steps boundsExternal boundsBlocked boundsOwner boundsEmpty boundsOverflow boundsBudget routeReused routeWrites routeUnchanged taskReused stationGoals stationNative stationTasks stationFeet crewSkipped angleReused angleRebased angleSkipped rigidReused rigidRebased rigidSkipped supportFull supportLearned supportDirect supportIsland supportFallback supportRecovered innerBuilt innerShapes innerUnknown innerDirect innerAudit innerRejected innerFallback innerFailed cargoIntegrated cargoRotations cargoSubsteps cargoNativeStep cargoRenewed cargoRenewLocal cargoRenewChecks cargoDirect cargoChecks cargoRejected cargoCorrected cargoSlope cargoSpin cargoPairTests cargoPairHits cargoGroupTests cargoGroups cargoGroupBodies cargoGroupLinks'),
+        local=sums('DECK_LOCAL_COST','steps boundsExternal boundsBlocked boundsOwner boundsEmpty boundsOverflow boundsBudget routeReused routeWrites routeUnchanged taskReused stationGoals stationNative stationTasks stationFeet crewSkipped angleReused angleRebased angleSkipped rigidReused rigidRebased rigidSkipped supportFull supportLearned supportDirect supportIsland supportFallback supportRecovered supportAcquire supportMatched supportConflict innerBuilt innerShapes innerUnknown innerDirect innerAudit innerRejected innerFallback innerFailed cargoIntegrated cargoRotations cargoSubsteps cargoNativeStep cargoRenewed cargoRenewLocal cargoRenewChecks cargoDirect cargoChecks cargoRejected cargoCorrected cargoSlope cargoSpin cargoPairTests cargoPairHits cargoGroupTests cargoGroups cargoGroupBodies cargoGroupLinks'),
         picks=sums('DECK_FLIGHT_DEFERRAL_FLUSH','island pickRays shapeTests pickHits pickBusy localRays convexPicks localMisses directNormals warmRays warmShapes replayRays restoredActors survivors notRestored stale preciseChecks preciseUsed preciseDisabled'),
         planner=last('DECK_PLANNER'),islandNav=events['DECK_ISLAND_NAV'],
         looseSupply=last('DECK_LOOSE_SUPPLY'),resourceChoice=last('DECK_RESOURCE_CHOICE'),jobTarget=last('DECK_JOB_TARGET'),

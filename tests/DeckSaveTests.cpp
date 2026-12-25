@@ -9,6 +9,17 @@ int main()
 {
     try
     {
+        {
+            Identity old;old.container=1913;old.containerSerial=11111;old.index=1463;old.serial=2742675712U;
+            Identity live=old;live.container=1912;live.index=5;live.serial=17;
+            Identity unrelated=old;unrelated.serial++;
+            Check(RebindGunOwner(old,old,old,live,false) && !RebindGunOwner(live,old,old,live,false) &&
+                !RebindGunOwner(unrelated,old,old,live,false) && !RebindGunOwner(old,old,old,live,true),
+                "gun node old/live/foreign identity");
+            unrelated=old;unrelated.container++;
+            Check(!RebindGunOwner(unrelated,old,old,live,false),"unrelated container");
+            std::puts("PASS 218 mounted gun ownership after native container change");
+        }
         Snapshot s; s.present=true; s.platform.type=6; s.platform.index=118; s.platform.serial=3695434496U;
         s.instanceID="building instance\n\xE4\xB8\xAD"; s.templateID="platform"; s.position=Vector(-31035.5,1767.42,13981.6);
         Person p; p.identity.type=1; p.identity.index=1; p.identity.serial=2008667008; p.templateID="human";

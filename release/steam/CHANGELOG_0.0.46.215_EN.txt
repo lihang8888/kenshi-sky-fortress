@@ -1,0 +1,13 @@
+0.0.46.215  Flight stability and crew jobs
+
+- Reduced unexpected stops on long flights and during turns, especially when crew members use the bow gun decks, stairs or building ramps.
+- Improved fall protection near deck edges, stairs and buildings above the gas bags. The gas bags themselves are still not walkable.
+- Improved pathfinding between floors. With the gangway raised, idle engineers now recheck unattended construction sites, reducing the need for manual orders.
+- Improved gangway obstruction checks. If someone is blocking the stairs or landing, the message now names them.
+- Fixed a crash that could occur when loading a save after crossing zones. Added checks for buildings and indoor furniture when saving.
+
+Updating
+No turret rebuild is needed when upgrading from 0.0.46.204. Back up your save before updating.
+
+Known issues
+Controls may still take several seconds to return after saving. After loading, a crew member may be on board but missing from the crew count. Check the count before takeoff. If anyone is missing, have them walk onto the main deck and check again.

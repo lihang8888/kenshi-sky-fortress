@@ -78,6 +78,28 @@ int main(int argc,char** argv)
         room.saved.container=2264;room.saved.containerSerial=11111;room.saved.index=5;room.saved.serial=3476928768U;
         room.live=room.saved;room.live.container=2265;
         DeckSave::Identity child=room.live;child.index=58;child.serial=2130493184U;
+        {
+            ListedBuildings rows;
+            ZoneItemSpan parentRow,childRow;
+            parentRow.id=room.saved;parentRow.uid="house";parentRow.model="shell";
+            parentRow.stateKey="house-S23";parentRow.stateStart=100;
+            childRow.id=child;childRow.parent=room.saved;childRow.uid="chair";childRow.model="seat";
+            childRow.stateKey="chair-S23";childRow.stateStart=200;
+            InteriorAudit links;
+            links.links[child]=room.saved;links.expected=1;
+            rows.add(childRow,true);
+            Check(!rows.resolve(links) && !links.matched,"missing room");
+            rows.add(parentRow,true);
+            Check(rows.resolve(links)==1 && links.matched==1,"child zone read before room");
+            ++links.links[child].serial;
+            Check(!rows.resolve(links) && !links.matched,"stale parent serial");
+            links.links[child]=room.saved;
+            links.repeated.insert(child);
+            Check(!rows.resolve(links) && !links.matched,"multiple room claims");
+            links.repeated.clear();
+            rows.add(childRow,false);
+            Check(!rows.resolve(links) && !links.matched,"duplicate saved child");
+        }
         room.children.push_back(child);
         std::vector<LoadedRoom> rooms(1,room);
         Check(RoomFor(rooms,room.saved,child) && RoomFor(rooms,room.saved,child)->live.container==2265,"cross-sector parent");
@@ -95,6 +117,27 @@ int main(int argc,char** argv)
         b.owner="other";Check(!CanRetire(a,b),"different faction");b.owner=a.owner;
         b.current=true;Check(!CanRetire(a,b),"ambiguous");b.current=false;
         b.id.container=a.id.container;Check(!CanRetire(a,b),"same container");
+        if(argc==2)
+        {
+            const std::string root=std::string(argv[1])+"/";
+            DeckSave::Snapshot snap;
+            Check(DeckSave::Decode(File(root+"floating-base-movement-lab.state"),snap),"210 metadata");
+            InteriorAudit audit;ListedBuildings listed;
+            audit.tracked.push_back(snap.platform);
+            for(size_t i=0;i<snap.buildings.size();++i) audit.tracked.push_back(snap.buildings[i].identity);
+            const char* files[]={"zone.44.5.zone","zone.50.8.zone","zone.51.8.zone"};
+            for(int i=0;i<3;++i)
+            {
+                std::string bytes=File(root+files[i]);
+                Inspect(bytes,snap,&audit,bytes.find(snap.instanceID)==std::string::npos);
+                ZoneSummary z;InspectZoneBuildings(bytes,z,true);
+                for(size_t j=0;j<z.items.size();++j) listed.add(z.items[j],true);
+            }
+            std::printf("210 native expected=%u local=%u ",unsigned(audit.expected),unsigned(audit.matched));
+            const size_t across=listed.resolve(audit);
+            std::printf("cross=%u matched=%u\n",unsigned(across),unsigned(audit.matched));
+            Check(audit.expected==200 && audit.matched==200 && across==2,"210 furniture replay");
+        }
         if(argc>=3) Replay(argv[1],argv[2]);
         if(argc>=4)
         {

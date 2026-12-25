@@ -97,13 +97,13 @@
     // than a path request; another worker can also move the products.
     struct WorkSample
     {
-        TargetKey goal;
+        TargetKey goal,operating;
         int state,units,output;
         float progress;
         WorkSample():state(-1),units(-1),output(-1),progress(-1) {}
         bool changed(const WorkSample& b) const
         {
-            return !(goal==b.goal) || state!=b.state || units!=b.units || output!=b.output ||
+            return !(goal==b.goal) || !(operating==b.operating) || state!=b.state || units!=b.units || output!=b.output ||
                 int(progress*10)!=int(b.progress*10);
         }
     };
@@ -161,6 +161,7 @@
             Tasker* task=ai->body->getCurrentActionOrMessage();
             Building* cb=task && ReadableSpan(task,0x78) && !task->subject.isNull()?task->subject.getBuilding():NULL;
             WorkSample s;
+            if(!c->isUsingTurret.isNull()) s.operating=TargetKey(c->isUsingTurret);
             s.state=task?1:0;
             const TargetKey who(members[i]->person);
             double gap=-1;
@@ -191,24 +192,30 @@
             ev<<"DECK_WORK_CYCLE character="<<who.values[3]<<':'<<who.values[4]<<" movingShip="<<underway
               <<" state="<<states[s.state]<<" building="<<s.goal.values[3]<<':'<<s.goal.values[4]
               <<" gap="<<gap<<" stock="<<s.units<<" progress="<<s.progress<<" output="<<s.output;
+            if(s.operating.values[4]) ev<<" operatingGun="<<s.operating.values[3]<<':'<<s.operating.values[4];
             if(same && s.output>=0 && prev->second.output>=0) ev<<" outputDelta="<<s.output-prev->second.output;
             Record(ev.str());
         }
         last.swap(next);
     }
 
+#include "DeckConstructionRuntime.inc"
+
     void UpdateCrewWorkWatchdogs(const DeckContext& owner,bool reset,float dt)
     {
         static std::map<TargetKey,DeckWork::IdleWatchdog> s_idleWatchdogs;
         static std::map<TargetKey,DeckWork::MovementStallWatchdog> s_stallWatchdogs;
         static DWORD s_lastBadNodeScrubMs=0;
-        if(reset) { s_idleWatchdogs.clear(); s_stallWatchdogs.clear(); return; }
+        static ConstructionReview construction;
+        if(reset) { construction.reset(); s_idleWatchdogs.clear(); s_stallWatchdogs.clear(); return; }
         if(ou->isPaused() || dt<=0.0f) return;
         Building* host=owner->platform.getBuilding();
         if(!host || host!=g_target.getBuilding() || !OwnVehicle(host) || !host->isPhysical()) return;
         const Vector shipPos=PositionOf(host);
         const Ogre::Vector3 fwd=host->getOrientation()*Ogre::Vector3::UNIT_Z;
         const DeckMembers members=NativeDeckCharacter::registry.all();
+        try { construction.scan(host,members); }
+        catch(...) { Record("DECK_BUILD_REVIEW unavailable=1"); }
         std::vector< std::pair<const NativeDeckCharacter::Context*, Vector> > crewPos;
         crewPos.reserve(members.size());
         for(size_t ci=0;ci<members.size();++ci)

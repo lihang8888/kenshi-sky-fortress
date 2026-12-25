@@ -76,6 +76,7 @@
 #include "DeckSave.h"
 #include "DeckRecoveryCopy.h"
 #include "DeckZoneSave.h"
+#include "DeckCrewRecovery.h"
 #include "DeckImport.h"
 #include "PassengerFollow.h"
 #include "DeckMoveIntent.h"
@@ -84,6 +85,7 @@
 #include "DeckCruise.h"
 #include "DeckRigid.h"
 #include "DeckCrewFrame.h"
+#include "DeckMemberRecovery.h"
 #include "DeckRouteFrame.h"
 #include "DeckFacilityIndex.h"
 #include "NativeFlightPick.h"
@@ -108,6 +110,7 @@
 #include "VehicleLevel.h"
 #include "DeckPlacementSnap.h"
 #include "DeckGroundCoherence.h"
+#include "DeckInteriorOwnership.h"
 #include "VehicleSelection.h"
 #include "VehicleInteraction.h"
 #include "VehicleViewport.h"
@@ -638,10 +641,16 @@ namespace
         hand character;
         Vector source, destination;
         int floor;
-        bool moved;
-        Passenger() : floor(-1), moved(false) {}
+        bool moved,fromNativeRoom;
+        PassengerTransfer::RaisedWitness<TargetKey> raised;
+        Passenger() : floor(-1), moved(false), fromNativeRoom(false) {}
     };
     std::vector<Passenger> g_passengers;
+    // Independent of the ordinary roster refresh between review and activation.
+    std::vector<Passenger> g_savedRejoins;
+    TargetKey g_rejoinHost;
+    bool g_reviewCrewHandoff=false;
+    bool LiveDeckChild(Building* host,const hand& id);
     // Independent of the filtered transfer list, so a missing/unloaded member
     // remains observable throughout preparation, carry and final handoff.
     std::map<TargetKey,Passenger> g_auditRoster;
@@ -745,8 +754,8 @@ namespace
     LONG g_loadIntercepts=0,g_loadCorrections=0;
     std::map<TargetKey,bool> g_loadSeen;
     bool g_observingPassengers = false;
-    float g_passengerTime = 0;
-    int g_passengerSample = 0;
+    PassengerTransfer::Review g_passengerReview;
+    StationarySync::CoverageReview g_syncCoverageReview;
     float g_rosterRefresh = 1;
     size_t g_navigationMissing = 0, g_lastDropped = 0;
     float g_deckNavWait = 0, g_nextDeckProbe = 0;
@@ -757,6 +766,8 @@ namespace
     LONG g_geometryTaskSequence = 0;
     bool g_saveHooksReady = false;
     DeckSave::Snapshot g_loadSnapshot;
+    std::vector<DeckCrewRecovery::Candidate> g_missingNativeCrew;
+    std::map<TargetKey,hand> g_crewRoomRemaps;
     std::wstring g_loadMetadataNotice;
     bool g_loadRecoveryPending = false, g_loadRecoveryBound = false, g_loadRecoveryDispatched = false;
     bool g_inNativeLoad = false;
@@ -831,8 +842,9 @@ namespace
         LONG sequence;
         unsigned int collisionQueries;
         int interiorCount;
+        bool shipFiltered;
         DeckCharacterPolicy::InteriorGeometryEvidence interiorEvidence;
-        SeedTaskContext() : generator(NULL), task(NULL), injected(false),diagnostic(false),independentExterior(false),extractingExterior(false),useExteriorTargets(false),sequence(0),collisionQueries(0),interiorCount(0) {}
+        SeedTaskContext() : generator(NULL), task(NULL), injected(false),diagnostic(false),independentExterior(false),extractingExterior(false),useExteriorTargets(false),sequence(0),collisionQueries(0),interiorCount(0),shipFiltered(false) {}
     };
     struct StairNavSeeds
     {
@@ -926,6 +938,34 @@ namespace
         }
     } g_publicNavExclude;
     bool g_publicNavPurgePending=false;
+
+    // Only the fixed-size job ledger is shared with the generation worker.
+    struct OriginJobs
+    {
+        CRITICAL_SECTION mutex;
+        NavigationRebuild::PurgeJobs proof;
+        TargetKey host;
+        ZoneMap* zones[16];
+        size_t count;
+        OriginJobs():count(0) { InitializeCriticalSection(&mutex); }
+        ~OriginJobs() { DeleteCriticalSection(&mutex); }
+        void watch(const TargetKey& key,const std::vector<ZoneMap*>& list)
+        {
+            NativeDeckCharacter::Guard guard(mutex);
+            host=key;count=list.size()<=16?list.size():0;
+            for(size_t i=0;i<count;++i) zones[i]=list[i];
+            proof.begin(count);
+        }
+        void finish(ZoneMap* zone,bool splice,const SeedTaskContext& context)
+        {
+            NativeDeckCharacter::Guard guard(mutex);
+            for(size_t i=0;i<count;++i)
+                if(zones[i]==zone) proof.finish(i,splice && context.shipFiltered &&
+                    !context.excludeShipTargets.empty() && context.excludeShipTargets[0]==host);
+        }
+        NavigationRebuild::PurgeJobs snapshot()
+        { NativeDeckCharacter::Guard guard(mutex);return proof; }
+    } g_originJobs;
 
     struct ShipAirShadow
     {
@@ -1518,7 +1558,7 @@ namespace
         void release(void* buffer) { g_scratchRelease(buffer); }
     };
 
-    void StopDeckCharacter(const char* reason);
+    void StopDeckCharacter(const char* reason,bool saving=false);
     Tasker* PlainDeckOrder(Character* c);
     void PublishPassengerFollow(Building* b);
     void FinishFreeFlight(const char* reason);
@@ -1939,6 +1979,7 @@ namespace
                         shapes,result,ExactPlatformShape(g_seedTask->excludeShipTargets[0],&g_seedTask->excludeShipTargets));
                     if(kept>=0 && kept<result)
                     {
+                        g_seedTask->shipFiltered=true;
                         const int removed=result-kept;
                         result=kept;
                         static DWORD s_lastExclLog=0;
@@ -2026,6 +2067,8 @@ namespace
         return result;
     }
 
+    #include "DeckInteriorOwnership.inc"
+
     void GenerateTaskHook(NavMeshGenerator* self, NavMeshGenerator::Task* task)
     {
         SeedTaskContext context;
@@ -2080,7 +2123,10 @@ namespace
         }
         catch (const std::exception& e) { context.points.clear(); Record(std::string("DECK_SEEDS_SNAPSHOT_ERROR: ")+e.what()); }
         SeedTaskScope scope(context);
+        ZoneMap* const zone=task?task->zone:NULL;
+        const bool splice=task && (task->flags&7)==NavMeshGenerator::GENERATE_SPLICE;
         g_generateTaskOriginal(self,task);
+        if(zone) g_originJobs.finish(zone,splice,context);
         try { InspectGeneratedMesh(context); }
         catch(const std::exception& e) { Record(std::string("NAV_DIAG_ERROR: ")+e.what()); }
         if (task && (task->flags&7)==NavMeshGenerator::GENERATE_ZONE && !context.points.empty() && !context.injected)
@@ -2597,8 +2643,7 @@ namespace
     {
         g_observingPassengers = false;
         g_passengers.clear();
-        g_passengerTime = 0;
-        g_passengerSample = 0;
+        g_passengerReview=PassengerTransfer::Review();
         g_rosterRefresh = 1;
         g_navigationMissing = g_lastDropped = 0;
         g_deckNavWait = g_nextDeckProbe = 0;
@@ -3466,7 +3511,7 @@ namespace
         if(g_coverageTarget==TargetKey(g_target)) DeckCoverage::Translate(g_coverageLocal,position,seeds);
     }
 
-    size_t InspectDeckCoverage(Building* b)
+    size_t InspectDeckCoverage(Building* b,std::vector<size_t>* missing=NULL)
     {
         g_coverageChecked=b && g_coverageTarget==TargetKey(g_target) && !g_coverageLocal.empty();
         g_coverageMissing=0;
@@ -3475,7 +3520,10 @@ namespace
         {
             const Vector point=PositionOf(b)+g_coverageLocal[i];
             if(!ProbeNavigation(Ogre::Vector3(static_cast<float>(point.x),static_cast<float>(point.y),static_cast<float>(point.z))).accepted)
+            {
                 ++g_coverageMissing;
+                if(missing) missing->push_back(i);
+            }
         }
         return g_coverageMissing;
     }
@@ -3533,15 +3581,34 @@ namespace
     }
 
 
+#include "DeckOriginRuntime.inc"
+
     bool RequestSyncZones()
     {
-        if(g_syncCells.empty()) return RequestDeckZoneGeneration();
+        if(g_syncCells.empty()) { g_origin.reset();return RequestDeckZoneGeneration(); }
         std::vector<ZoneMap*> zones;
         for(size_t i=0;i<g_syncCells.size();++i)
         {
             ZoneMap* zone=ou->zoneMgr->getZoneMap(g_syncCells[i].x,g_syncCells[i].z);
             if(!zone || !zone->isLoadedMT() || ou->navmesh->generator->hasJob(zone)) return false;
             zones.push_back(zone);
+        }
+        if(g_origin.reserved)
+        {
+            std::vector<NavigationRebuild::Cell> destination;
+            const bool reuse=g_origin.reusable(g_target.getBuilding(),destination);
+            const size_t original=g_syncCells.size();
+            if(reuse)
+            {
+                std::vector<ZoneMap*> retained;
+                for(size_t i=0;i<zones.size();++i)
+                    if(NavigationRebuild::Contains(destination,g_syncCells[i])) retained.push_back(zones[i]);
+                if(retained.size()==destination.size())
+                { zones.swap(retained);g_syncCells.swap(destination); }
+            }
+            std::ostringstream report;report<<"SYNC_ORIGIN_REUSE original="<<original
+                <<" remaining="<<zones.size()<<" skipped="<<(original-zones.size());
+            Record(report.str());g_origin.reset();
         }
         for(size_t i=0;i<zones.size();++i) ou->navmesh->generate(zones[i]);
         std::ostringstream event; event<<"SYNC_ZONE_BATCH_REQUEST zones="<<zones.size()<<" duplicateEndpointJobs=0 fullPassesPerZone=1"; Record(event.str());
@@ -3738,8 +3805,39 @@ namespace
                 Vector(probe.position.x,probe.position.y,probe.position.z),top);
     }
 
+    // Keep the original per-layer results. An empty bestHit alone cannot
+    // distinguish a clean miss from a foreign hit or an aborted query.
+    struct DeckFloorTrace
+    {
+        typedef DeckGroundCoherence::FloorLayer Result;
+        Result rows[5];
+        int count;
+        bool seamBlocked;
+        DeckFloorTrace():count(0),seamBlocked(false) {}
+        static Result classify(int layer,const physHit& probe,bool owned)
+        {
+            Result r;r.layer=layer;
+            r.status=probe._traceWasAborted?Result::Aborted:!probe.hit?Result::Miss:owned?Result::Ship:Result::Other;
+            r.index=r.serial=0;r.y=0;
+            if(probe.hit && !probe._traceWasAborted)
+            { r.index=probe.hitObject.index;r.serial=probe.hitObject.serial;r.y=probe.position.y; }
+            return r;
+        }
+        void describe(std::ostream& out,bool retry=false) const
+        {
+            if(retry) out<<" retryLayers=";
+            else out<<" seamBlocked="<<seamBlocked<<" layers=";
+            for(int i=0;i<count;++i)
+            {
+                const Result& r=rows[i];
+                if(i) out<<',';
+                out<<r.layer<<':'<<r.label()<<':'<<r.index<<':'<<r.serial<<':'<<r.y;
+            }
+        }
+    };
+
     bool TraceDeckFloor(Building* host,const Ogre::Vector3& pos,int preferredFloor,physHit& bestHit,float maxGap,
-        const DeckRigid::Transform* moved=NULL,bool* empty=NULL)
+        const DeckRigid::Transform* moved=NULL,bool* empty=NULL,DeckFloorTrace* trace=NULL)
     {
         if(empty) *empty=false;
         if(!host || !Vector(pos.x,pos.y,pos.z).finite()) return false;
@@ -3756,7 +3854,9 @@ namespace
             physHit probe(true,true,probeMinY);
             UtilityT::traceFloorHeight(probe,probeStart,layers[i]);
             if(probe.hit || probe._traceWasAborted) cleanMiss=false;
-            if(!probe.hit || probe._traceWasAborted || !IsDeckHostOrChild(host,probe.hitObject)) continue;
+            const bool owned=probe.hit && !probe._traceWasAborted && IsDeckHostOrChild(host,probe.hitObject);
+            if(trace) trace->rows[trace->count++]=DeckFloorTrace::classify(layers[i],probe,owned);
+            if(!owned) continue;
             const float gap=fabs(probe.position.y-pos.y);
             if(!found || gap<bestGap)
             {
@@ -3785,6 +3885,7 @@ namespace
                     if(li==1 && preferredFloor==0) continue;
                     physHit probe(true,true,probeMinY);
                     UtilityT::traceFloorHeight(probe,offsetStart,layer);
+                    if(trace && (probe.hit || probe._traceWasAborted)) trace->seamBlocked=true;
                     if(!probe.hit || probe._traceWasAborted || !IsDeckHostOrChild(host,probe.hitObject)) continue;
                     const float gap=fabs(probe.position.y-pos.y);
                     if(gap<=seamMaxGap && (!seamFound || gap<seamBestGap))
@@ -3849,7 +3950,22 @@ namespace
 
     typedef boost::shared_ptr<NativeDeckCharacter::Context> DeckContext;
     typedef std::vector<DeckContext> DeckMembers;
-    void FlushDeferredFlightPhysics(Building* ship, const char* reason, const DeckContext& owner = DeckContext());
+    struct MemberRecheck
+    {
+        boost::weak_ptr<NativeDeckCharacter::Context> owner,member;
+        DeckMemberRecovery::Window window;
+        unsigned int misses;
+        bool pending,checked;
+        MemberRecheck():misses(0),pending(false),checked(false) {}
+        void clear() { owner.reset();member.reset();misses=0;pending=false; }
+        void arm(const DeckContext& root,const DeckContext& passenger,unsigned int generation)
+        {
+            owner=root;member=passenger;misses=0;pending=true;checked=false;
+            window.voyage=g_interactionVoyage;window.step=root->shifts;window.memberStep=passenger->shifts;
+            window.epoch=generation;window.layout=root->shared->navChildFingerprint;window.stamp=GetTickCount();
+        }
+    } g_memberRecheck;
+    bool FlushDeferredFlightPhysics(Building* ship, const char* reason, const DeckContext& owner = DeckContext());
     float g_deckMembershipTime=0;
     unsigned int g_deckDetailedReport=0;
     void ClearDeckStepCache(HavokCharacter* character=NULL);
@@ -3938,6 +4054,7 @@ namespace
         for(size_t i=0;i<members.size();++i)
         {
             NativeDeckCharacter::Guard lock(members[i]->mutex);
+            members[i]->routeIsland.cancel();
             members[i]->workRoute.clear();
         }
         ClearDeckBuildingBadNodes(g_target.getBuilding(),true);
@@ -4072,6 +4189,7 @@ namespace
         if(!ou || ou->isLoadingFromASaveGame() || !OwnVehicle(b) || !DeckCharacterActive() || AllowShipInPublicNavMesh())
         {
             g_publicNavExclude.clear();
+            if(GangwayOpen()) g_origin.reset();
             return;
         }
         std::vector<Building*> children;
@@ -4089,6 +4207,7 @@ namespace
 
     void TryRunPublicNavPurge(Building* b)
     {
+        if(g_origin.pending) g_origin.confirm(b);
         if(!g_publicNavPurgePending || !ou || ou->isLoadingFromASaveGame() || ou->isPaused()) return;
         if(!OwnVehicle(b) || !DeckCharacterActive() || AllowShipInPublicNavMesh()) return;
         if(!ou->navmesh || ou->navmesh->isGenerating() || !ou->physics || !ou->physics->queuesAreClearMT()) return;
@@ -4106,6 +4225,7 @@ namespace
         }
         const Ogre::Aabb purgeBounds((lo+hi)*0.5f,(hi-lo)*0.5f);
         if(!ValidBounds(purgeBounds)) { g_publicNavPurgePending=false; return; }
+        g_origin.begin(b,purgeBounds);
         ou->navmesh->generate(purgeBounds);
         g_publicNavPurgePending=false;
         Record("PUBLIC_NAV_SHIP_PURGE_QUEUED uid="+VehicleUID(b));
@@ -4120,8 +4240,12 @@ namespace
         if(project && ou && ou->navmesh) ou->navmesh->projectToNavMesh(h->position,h->currentFace,0.5f);
     }
 
-    void StopDeckCharacter(const char* reason)
+    void StopDeckCharacter(const char* reason,bool saving)
     {
+        g_savedRejoins.clear();g_reviewCrewHandoff=false;
+        if(saving && HelmRecovering() && DeckCharacterActive() && !GangwayOpen() && g_origin.confirmed)
+            g_origin.reserved=true;
+        else g_origin.reset();
         g_freeNotice.clear();g_streamWaiting=false; ResetDriverInput(); ClearPublicNavIsolation();
         DeckContext owner=NativeDeckCharacter::registry.get();
         if(!owner) return;
@@ -4139,9 +4263,13 @@ namespace
         {
             Character* c=members[i]->person.getCharacter(); CharMovement* m=c?c->getMovement():NULL;
             if(m && m->havokCharacter==characters[i]) ClearPrivateCharacter(characters[i],!g_follow.active() && !owner->shifts);
+            const DeckWorkRoute::RouteStats& stats=members[i]->workRoute.stats;
             std::ostringstream event; event<<"DECK_CHARACTER_END reason="<<reason<<" character="<<members[i]->person.index<<':'<<members[i]->person.serial
                 <<" requests="<<members[i]->requests<<" accepted="<<members[i]->accepted<<" rejected="<<members[i]->rejected
                 <<" nativeUpdates="<<members[i]->updates<<" scopedQueries="<<members[i]->queries<<" staleMessages="<<members[i]->staleMessages
+                <<" startMiss="<<stats.startMiss<<" goalMiss="<<stats.goalMiss<<" cachedMiss="<<stats.cachedMiss
+                <<" invalidGoal="<<stats.invalidGoal<<" nativeFail="<<stats.nativeFail<<" supportedStart="<<stats.assisted
+                <<" footingChecks="<<stats.checks<<" footingVerified="<<stats.verified<<" sameSpot="<<stats.vertical
                 <<" distance="<<members[i]->distance; Record(event.str());
         }
         std::ostringstream event; event<<"DECK_GROUP_END reason="<<reason<<" passengers="<<members.size()<<" shifts="<<owner->shifts; Record(event.str());
@@ -4249,14 +4377,16 @@ namespace
         return false;
     }
 
-    bool JoinDeckPassenger(const DeckContext& owner,Character* c,bool supportKnown=false)
+    bool JoinDeckPassenger(const DeckContext& owner,Character* c,bool supportKnown=false,
+                           unsigned int savedFloor=~0U)
     {
         CharMovement* m=c?c->getMovement():NULL; HavokCharacter* h=m?m->havokCharacter:NULL;
         if(!h || !FollowEligible(c) || (!supportKnown && !DeckCharacterSupported(c,owner->platform.getBuilding()))) return false;
         if(NativeDeckCharacter::registry.forCharacter(h)) return true;
         if(h->characterState==HavokCharacter::MANUAL) return false;
         const Ogre::Vector3 p=m->getPosition(),goal=m->destination; Vector hit; unsigned int key=~0U;
-        if(!SupportedPassengerFace(owner,owner->platform.getBuilding(),m,p,hit,key)) return false;
+        if(savedFloor!=~0U) key=savedFloor;
+        else if(!SupportedPassengerFace(owner,owner->platform.getBuilding(),m,p,hit,key)) return false;
         if(owner->shared && owner->shared->primaryComponent>=0 &&
             !NativeDeckCharacter::HasPrimaryComponent(owner->shared->faceComponents,owner->shared->primaryComponent,key))
         {
@@ -4282,7 +4412,10 @@ namespace
     }
 
 
-    bool CoherentDeckGround(NativeDeckCharacter::Context& c,CharMovement* m);
+    bool ResolveDeckGround(NativeDeckCharacter::Context& c,CharMovement* m,bool mainThread);
+    bool CoherentDeckGround(NativeDeckCharacter::Context& c,CharMovement* m)
+    { return ResolveDeckGround(c,m,false); }
+    bool PendingDeckSeparation(const DeckContext& member,Building* host,CharMovement* m);
     void DetachDeckPassenger(const DeckContext& member,const char* reason)
     {
         HavokCharacter* h=member->character;
@@ -4306,16 +4439,28 @@ namespace
             <<" reason="<<reason<<evidence.str()<<" groupRetained=1"; Record(event.str());
     }
 
+    void SampleEnvelopeAnchor(NativeDeckCharacter::Context& c,Building* host,CharMovement* m,DWORD now);
+#include "DeckRejoinRuntime.inc"
+
     bool RefreshDeckMembers(const DeckContext& owner,bool join)
     {
-        if(GangwayGlobalWalkable()) return true;
+        if(GangwayGlobalWalkable())
+        {
+            const DeckMembers active=NativeDeckCharacter::registry.all();
+            for(size_t i=0;i<active.size();++i) active[i]->flightFooting.clear();
+            g_savedRejoins.clear();return true;
+        }
         Building* b=owner->platform.getBuilding();
         const bool sealedShip=!GangwayOpen();
+        const DWORD sampleTime=GetTickCount();
         const DeckMembers members=NativeDeckCharacter::registry.all();
         for(size_t i=0;i<members.size();++i)
         {
             Character* c=members[i]->person.getCharacter(); CharMovement* m=c?c->getMovement():NULL;
-            if(m && m->havokCharacter==members[i]->character) CoherentDeckGround(*members[i],m);
+            if(!sealedShip) members[i]->flightFooting.clear();
+            if(m && m->havokCharacter==members[i]->character) ResolveDeckGround(*members[i],m,true);
+            try { SampleEnvelopeAnchor(*members[i],b,m,sampleTime); }
+            catch(...) { members[i]->envelope.clear(); }
             const Ogre::Vector3 p=m?m->getPosition():Ogre::Vector3::ZERO;
             bool navOk=false, floorOk=false;
             if(join && m && m->havokCharacter==members[i]->character)
@@ -4337,6 +4482,10 @@ namespace
                     }
                 }
             }
+            if(join && sealedShip && (!floorOk || !navOk) && FollowEligible(c) &&
+               (PendingDeckSeparation(members[i],b,m) ||
+                (g_memberRecheck.pending && g_memberRecheck.member.lock()==members[i] &&
+                 m && m->havokCharacter==members[i]->character))) continue;
             if(!m || m->havokCharacter!=members[i]->character || !FollowEligible(c) || (join && (!floorOk || !navOk)))
                 DetachDeckPassenger(members[i],"left verified deck or character lifecycle changed");
         }
@@ -4391,6 +4540,7 @@ namespace
             }
         }
         if(reportedUnattached) lastUnattachedReport=reportNow;
+        if(!g_savedRejoins.empty()) ReviewSavedRejoins(owner,b);
         return all;
     }
 
@@ -4986,10 +5136,10 @@ namespace
         return restored;
     }
 
-    void FlushDeferredFlightPhysics(Building* ship, const char* reason, const DeckContext& owner)
+    bool FlushDeferredFlightPhysics(Building* ship, const char* reason, const DeckContext& owner)
     {
-        if(g_deferredFlight.nativeOnly) { g_deferredFlight.resetData();return; }
-        if(!g_deferredFlight.active) return;
+        if(g_deferredFlight.nativeOnly) { g_deferredFlight.resetData();return true; }
+        if(!g_deferredFlight.active) return true;
         InterlockedExchange(&g_flightPickThread,0);
         // A switch of control must never restore parked actors onto another ship.
         ship=g_deferredFlight.host.getBuilding();
@@ -5053,6 +5203,7 @@ namespace
         ev << "DECK_FLIGHT_DEFERRAL_FLUSH reason=" << (reason ? reason : "unknown")
            << " restoredActors=" << restored << " survivors="<<survivors<<" notRestored="<<(expected-restored)<<" stale=" << (staleLifetime ? 1 : 0)<<metrics.str();
         Record(ev.str());
+        return !staleLifetime && restored==expected;
     }
 
     void BeginDeferredFlightPhysics(const DeckContext& owner, Building* ship)
@@ -5304,6 +5455,7 @@ namespace
 
     void FinishFreeFlight(const char* reason)
     {
+        g_memberRecheck.clear();
         g_avoidanceClimb=false;
         ResetTerrainFollowRuntime(false);
         CancelAltitudeFlow();
@@ -5327,11 +5479,17 @@ namespace
         for(size_t i=0;i<members.size();++i)
         {
             Character* c=members[i]->person.getCharacter(); CharMovement* m=c?c->getMovement():NULL;
-            if(!m || !FollowEligible(c) || !DeckCharacterSupported(c,b)) continue;
-            const Ogre::Vector3 p=m->getPosition(); Vector hit; unsigned int hitKey=~0U;
-            if(!SupportedPassengerFace(owner,b,m,p,hit,hitKey)) continue;
+            if(!m || !FollowEligible(c)) continue;
+            const Ogre::Vector3 p=m->getPosition(); Vector hit,foot(p.x,p.y,p.z); unsigned int hitKey=~0U;
+            const bool direct=DeckCharacterSupported(c,b) && SupportedPassengerFace(owner,b,m,p,hit,hitKey);
+            if(!direct || fabs(hit.y-foot.y)>2)
+            {
+                Vector verified;
+                if(InteriorCrewFloor(owner,b,m,foot,verified)) hit=verified;
+                else if(!direct) continue;
+            }
             FollowingPassenger member; member.passenger.character=members[i]->person; member.passenger.floor=m->getCurrentFloor();
-            member.passenger.source=member.passenger.destination=Vector(p.x,p.y,p.z); member.sourceNavigation=hit;
+            member.passenger.source=member.passenger.destination=foot; member.sourceNavigation=hit;
             g_followers.push_back(member);
         }
         if(!g_followers.empty() && g_follow.begin(PositionOf(b),g_followers.size(),g_followers.size())) PublishPassengerFollow(b);
@@ -5367,23 +5525,26 @@ namespace
     }
 
 
-    bool DeckDestinationLoaded(Building* b,const Ogre::Vector3& destination,double radius=0)
+    DeckCruise::RegionState DeckRegionState(Building* b,const Ogre::Vector3& destination,double radius)
     {
-        if(!ou->zoneMgr || !b) return false;
-        const Ogre::Aabb bounds=b->getAABB(); if(!ValidBounds(bounds)) return false;
+        if(!g_streamReady || !ou->zoneMgr || !b) return DeckCruise::StreamUnavailable;
+        const Ogre::Aabb bounds=b->getAABB(); if(!ValidBounds(bounds)) return DeckCruise::InvalidBounds;
         const Ogre::Vector3 center=radius>0?destination:destination+bounds.mCenter-b->pos;
         const Ogre::Vector3 half=radius>0?Ogre::Vector3(static_cast<float>(radius),0,static_cast<float>(radius)):bounds.mHalfSize;
         ZoneMap* low=ou->zoneMgr->getZoneMap(center-Ogre::Vector3(half.x,0,half.z));
         ZoneMap* high=ou->zoneMgr->getZoneMap(center+Ogre::Vector3(half.x,0,half.z));
-        if(!low || !high) return false;
+        if(!low || !high) return DeckCruise::OutsideMap;
         const int x0=(std::min)(low->coordinates.x,high->coordinates.x),x1=(std::max)(low->coordinates.x,high->coordinates.x);
         const int z0=(std::min)(low->coordinates.y,high->coordinates.y),z1=(std::max)(low->coordinates.y,high->coordinates.y);
-        if((x1-x0+1)*(z1-z0+1)>static_cast<int>(VehicleStreaming::REQUEST_LIMIT)) return false;
+        if((x1-x0+1)*(z1-z0+1)>static_cast<int>(VehicleStreaming::REQUEST_LIMIT)) return DeckCruise::RequestLimit;
         for(int x=x0;x<=x1;++x) for(int z=z0;z<=z1;++z)
-        { ZoneMap* zone=ou->zoneMgr->getZoneMap(x,z);if(!zone || !zone->isLoadedMT()) return false; }
-        if(!g_streamReady || ou->zoneMgr->buildingGrid.getFullKey(destination)==~0U) return false;
-        float offset=0,ground=0; return PlacementOffset(destination,offset,ground);
+        { ZoneMap* zone=ou->zoneMgr->getZoneMap(x,z);if(!zone || !zone->isLoadedMT()) return DeckCruise::ZonePending; }
+        if(ou->zoneMgr->buildingGrid.getFullKey(destination)==~0U) return DeckCruise::GridPending;
+        float offset=0,ground=0; return PlacementOffset(destination,offset,ground)?DeckCruise::RegionReady:DeckCruise::GroundPending;
     }
+
+    bool DeckDestinationLoaded(Building* b,const Ogre::Vector3& destination,double radius=0)
+    { return DeckRegionState(b,destination,radius)==DeckCruise::RegionReady; }
 
 #include "DeckChildBuildingsRuntime.inc"
 
@@ -5527,6 +5688,16 @@ namespace
             // Retargeting only updates intent; do not rescan the world at8Hz.
             if(!warm && !RefreshDeckMembers(owner,true))
             { RejectFreeFlight("unattached_passenger",L"乘员接入未完成，已保留航行停止状态。请检查未接入乘员；不等同于超过人数上限。"); return false; }
+            if(!warm && !g_savedRejoins.empty())
+            {
+                Character* waiting=g_savedRejoins.front().character.getCharacter();
+                std::ostringstream ev;ev<<"DECK_SAVE_REJOIN_HOLD count="<<g_savedRejoins.size()
+                    <<" first="<<g_savedRejoins.front().character.index<<':'<<g_savedRejoins.front().character.serial;
+                if(waiting) ev<<" name="<<CharacterLogName(waiting);
+                Record(ev.str());
+                RejectFreeFlight("saved_passenger_pending",L"保存后仍有乘员未接入，请稍候或让该乘员走回甲板再启航。");
+                return false;
+            }
             const size_t passengerCount=NativeDeckCharacter::registry.count();
             if(!warm)
             {
@@ -5783,7 +5954,7 @@ namespace
         case VehicleSelection::PARKED: status<<L"已停泊。载具选择仍保留，点击“开始驾驶”重新接管。";break;
         case VehicleSelection::FAILED: status<<L"载具准备未完成："<<(g_driveNotice.empty()?L"请点击重试准备；若仍失败，请反馈日志。":g_driveNotice.substr(0,44));break;
         case VehicleSelection::READY:
-            status<<(g_streamWaiting?L"等待区域加载":(g_freeFlight.braking()?L"刹车中":(g_yaw.active() && !g_freeFlight.active()?L"悬停转向":(g_freeFlight.active()?(g_freeFlight.continuous()?L"航行中":L"前往航点"):L"就绪 · 已停航"))))
+            status<<((g_streamWaiting || g_freeFlight.waitingForRegion())?L"等待区域加载":(g_freeFlight.braking()?L"刹车中":(g_yaw.active() && !g_freeFlight.active()?L"悬停转向":(g_freeFlight.active()?(g_freeFlight.continuous()?L"航行中":L"前往航点"):L"就绪 · 已停航"))))
                 <<std::fixed<<std::setprecision(1)<<L"  实速 "<<VehicleHudPolicy::SpeedToMph(g_freeFlight.horizontalSpeed())<<L" / "<<VehicleHudPolicy::SpeedToMph(g_driveSpeed)<<L" mph"
                 <<L"  升降 "<<g_freeFlight.verticalSpeed()<<L"  人 "<<NativeDeckCharacter::registry.count()<<L"/32";
             if(b)
@@ -5825,8 +5996,11 @@ namespace
         Building* host;
         int layer;
         physHit centre;
-        DeckEdgeSurface(NativeDeckCharacter::Context& c,Building* b,int floor)
-            :member(c),host(b),layer(floor),centre(true,true,0.0f) {}
+        bool allowAttached;
+        // Recovery is restricted to the current ship's registered children.
+        const std::set<TargetKey>* enrolled;
+        DeckEdgeSurface(NativeDeckCharacter::Context& c,Building* b,int floor,bool attached=false)
+            :member(c),host(b),layer(floor),centre(true,true,0.0f),allowAttached(attached),enrolled(NULL) {}
         bool project(const Vector& p,double range,Vector& result,unsigned int& key)
         {
             key=member.deck.closest(p,result,Vector(range,3.0,range));
@@ -5839,17 +6013,155 @@ namespace
             UtilityT::traceFloorHeight(test,Ogre::Vector3(static_cast<float>(p.x),
                 static_cast<float>(p.y+4.0),static_cast<float>(p.z)),layer);
             if(!test.hit || test._traceWasAborted || !(test.normal.y>=0.85f) || !test.hitObject.isValid() ||
-                !(TargetKey(test.hitObject)==TargetKey(host->getHandle())) ||
+                !(enrolled?enrolled->count(TargetKey(test.hitObject))!=0:
+                    (allowAttached?IsDeckHostOrChild(host,test.hitObject):
+                    TargetKey(test.hitObject)==TargetKey(host->getHandle()))) ||
                 !DeckGroundCoherence::Confirmed(true,false,true,
                     Vector(test.position.x,test.position.y,test.position.z),p)) return false;
             if(index==0) centre=test;
-            return test.group()==centre.group();
+            return test.group()==centre.group() && TargetKey(test.hitObject)==TargetKey(centre.hitObject);
         }
     };
 
+    // Run once on the game thread after the last substep of a frame. A
+    // background AI request never touches the physics world. All evidence
+    // expires at the next ship step, rebake, boarding change or foot motion.
+    void CheckDeckRouteStart(NativeDeckCharacter::Context& c)
+    {
+        NativeDeckCharacter::Guard guard(c.mutex);
+        DeckWorkRoute::Footing& check=c.workRoute.footing;
+        if(!check.pending) return;
+        try
+        {
+            Character* person=c.person.getCharacter();
+            CharMovement* m=person?person->getMovement():NULL;
+            if(!c.liveShiftVerified || !c.proxy || !c.shared || c.shared->primaryComponent<0 ||
+               !m || !c.character || m->havokCharacter!=c.character || !ou->physics ||
+               GangwayOpen() || g_loadRecoveryPending || ou->isLoadingFromASaveGame()) return;
+            Building* b=c.platform.getBuilding();
+            if(!b || !b->isPhysical() || !OwnVehicle(b) ||
+               !FollowEligible(person) || !c.sameRotation(b->getOrientation())) return;
+            const Vector delta=PositionOf(b)-c.platformPosition;
+            if(!delta.finite() || delta.dot(delta)>.0625) return;
+            NativePlatformMotion::TryLock lock;
+            if(!lock.locked() || !ou->physics->queuesAreClearMT()) return;
+            const DWORD now=GetTickCount();
+            if(!check.begin(now)) return;
+            NativeDeckCharacter::Scope scope(c);
+            const int layer=m->getCurrentFloor();
+            if(layer<0 || layer>3) return;
+            const Vector h=NativeDeckProbe::Value(NativeDeckProbe::At<TransientSeeds::Point4>(&c.character->position,0))*10.0;
+            const Vector feet(m->pos.x,m->pos.y,m->pos.z);
+            DeckEdgeSurface surface(c,b,layer,true);
+            DeckWorkRoute::Point p;
+            DeckWorkRoute::RouteStats& stats=c.workRoute.stats;
+            ++stats.checks;
+            const bool ok=DeckGroundCoherence::SupportedStart(surface,h,feet,p.position,p.key);
+            if(ok) { check.publish(h,p,c.shifts);++stats.verified; }
+            if(stats.checks<=2 || (ok && stats.verified==1) || stats.checks%120==0)
+            {
+                std::ostringstream ev;ev<<"DECK_FOOTING_PROBE character="<<c.person.index<<':'<<c.person.serial
+                    <<" verified="<<ok<<" movement="<<m->pos<<" havok=("<<h.x<<','<<h.y<<','<<h.z
+                    <<") floor="<<layer<<" currentFace="<<c.character->currentFace<<" face="<<p.key
+                    <<" shifts="<<c.shifts<<" checks="<<stats.checks;
+                Record(ev.str());
+            }
+        }
+        catch(...) { check.point.key=~0U; }
+    }
+
+    // Main thread only. A private face is a reason to suspend departure,
+    // never sufficient evidence to move someone off the ground.
+    bool PendingDeckSeparation(const DeckContext& member,Building* host,CharMovement* m)
+    {
+        if(!member || !host || !m || !member->character || m->havokCharacter!=member->character ||
+           member->platform.getBuilding()!=host || !member->liveShiftVerified || !member->proxy ||
+           !member->shared || member->shared->primaryComponent<0 || !host->isPhysical() ||
+           g_loadRecoveryPending || GangwayOpen() || !(m->pos.y<host->pos.y-60)) return false;
+        NativeDeckCharacter::Scope scope(*member);
+        const Vector h=NativeDeckProbe::Value(NativeDeckProbe::At<TransientSeeds::Point4>(&member->character->position,0))*10;
+        const Vector feet(m->pos.x,m->pos.y,m->pos.z);
+        const Ogre::Vector3 actor(static_cast<float>(h.x),static_cast<float>(h.y),static_cast<float>(h.z));
+        if(member->flightFooting.protect(feet,h,PositionOf(host),true,
+           PointWithinShipAirborneEnvelope(host,actor),member->shifts,GetTickCount())) return true;
+        if(!DeckGroundCoherence::SplitAboveHull(feet,h,PositionOf(host),true)) return false;
+        DeckEdgeSurface surface(*member,host,m->getCurrentFloor());
+        Vector p;unsigned int key=~0U;
+        return surface.project(h,1,p,key) && DeckCharacterPolicy::OnSurface(p,h);
+    }
+
+    bool RecoverAttachedLanding(DeckEdgeSurface& surface,HavokCharacter* actor,const Vector& h,
+                                double radius,Vector& point,unsigned int& face,const char*& reason)
+    {
+        const std::map<std::string,std::set<TargetKey> >::const_iterator children=
+            g_deckChildKeySet.find(VehicleUID(surface.host));
+        if(children==g_deckChildKeySet.end() || children->second.empty()) return false;
+        Vector source;unsigned int start=~0U;
+        if(!surface.project(h,1,source,start) || !DeckCharacterPolicy::OnSurface(source,h)) return false;
+        surface.enrolled=&children->second;
+        const int original=surface.layer;
+        const int layers[]={original,0,1,2,3};
+        for(int i=0;i<5;++i)
+        {
+            if((i && layers[i]==original) || layers[i]<0 || layers[i]>3) continue;
+            surface.layer=layers[i];
+            if(DeckGroundCoherence::SameSpot(surface,h,radius,point,face))
+            { reason="attached_vertical";return true; }
+        }
+        // Stairs often straddle several levels. Use only the adjacent
+        // portals of this actor's active path, including their midpoints.
+        if(actor->pathState==HavokCharacter::COMPLETE && DeckTranslation::ValidArray(actor->currentPath) &&
+           actor->currentPath.m_size>0 && actor->nextEdge>=0 && actor->nextEdge<actor->currentPath.m_size)
+        {
+            const int begin=(std::max)(0,int(actor->nextEdge)-1);
+            const int end=(std::min)(int(actor->currentPath.m_size),int(actor->nextEdge)+4);
+            Vector previous;bool valid=false;
+            for(int j=begin;j<end;++j)
+            {
+                const unsigned int portal=actor->currentPath.m_data[j].face;
+                if(portal==~0U || !surface.member.proxy->validateFaceKey(portal) ||
+                    !DeckCharacterPolicy::FaceKeysConnected(surface.member.shared->faceComponents,start,portal)) break;
+                const Vector left=NativeDeckProbe::Value(NativeDeckProbe::At<TransientSeeds::Point4>(&actor->currentPath.m_data[j].mLeft,0));
+                const Vector right=NativeDeckProbe::Value(NativeDeckProbe::At<TransientSeeds::Point4>(&actor->currentPath.m_data[j].mRight,0));
+                const Vector edge=(left+right)*5.0;
+                if(!edge.finite()) break;
+                for(int k=0;k<(valid?2:1);++k)
+                {
+                    const Vector candidate=k?(edge+previous)*.5:edge;
+                    for(int i=0;i<5;++i)
+                    {
+                        if((i && layers[i]==original) || layers[i]<0 || layers[i]>3) continue;
+                        surface.layer=layers[i];
+                        if(DeckGroundCoherence::PathLanding(surface,h,candidate,radius,point,face))
+                        { reason="attached_corridor";return true; }
+                    }
+                }
+                previous=edge;valid=true;
+            }
+        }
+        surface.layer=original;surface.enrolled=NULL;
+        return false;
+    }
+
+    unsigned int DeckChildGeneration()
+    { return static_cast<unsigned int>(InterlockedCompareExchange(&g_deckFlightChildEpoch,0,0)); }
+
+    bool LiveDeckChild(Building* host,const hand& id)
+    {
+        Building* child=id.getBuilding();
+        if(!child || child==host || !child->isPhysical() || child->isDestroyed() ||
+            !(TargetKey(child->getHandle())==TargetKey(id)) ||
+            SafeBuildingFaction(child)!=SafeBuildingFaction(host)) return false;
+        Building::ConstructionState* state=child->getBuildState();
+        return !state || (state->isComplete && !state->isDismantled);
+    }
+
+#include "DeckEnvelopeRuntime.inc"
+#include "DeckRampRuntime.inc"
+
     // Called after native ground resolution and before membership removal.
     // An invalid old face is expected here. Never re-use it after a rebake.
-    bool RecoverDeckEdge(NativeDeckCharacter::Context& c,CharMovement* m,const Vector& h)
+    bool RecoverDeckEdge(NativeDeckCharacter::Context& c,CharMovement* m,const Vector& h,bool mainThread)
     {
         const Ogre::Vector3 before=m->pos;
         if(!DeckGroundCoherence::EdgeDrop(Vector(before.x,before.y,before.z),h,!GangwayOpen()) ||
@@ -5879,7 +6191,34 @@ namespace
         unsigned int face=~0U;
         const double radius=(std::max)(4.0,10.0*actor->radius);
         DeckGroundCoherence::EdgeEvidence detail;
-        bool recovered=DeckGroundCoherence::EdgeLanding(surface,h,radius,point,face,belowHull,&detail);
+        bool sameSpot=belowHull && DeckGroundCoherence::SameSpot(surface,h,radius,point,face);
+        if(sameSpot) { detail.reason="verified_vertical";detail.gap=0;++c.workRoute.stats.vertical; }
+        bool recovered=sameSpot;
+        if(!recovered && mainThread && actor->characterState!=HavokCharacter::MANUAL &&
+           c.envelope.layer>=0 && h.y-before.y>48)
+        {
+            recovered=RestoreEnvelopeAnchor(surface,Vector(before.x,before.y,before.z),h,radius,point,face);
+            if(recovered)
+            {
+                const Vector d=point-h;
+                detail.reason="envelope_anchor";detail.gap=sqrt(d.x*d.x+d.z*d.z);
+                std::ostringstream ev;
+                ev<<"DECK_ENVELOPE_RECOVER character="<<c.person.index<<':'<<c.person.serial
+                  <<" owner="<<c.envelopeOwner.index<<':'<<c.envelopeOwner.serial
+                  <<" ageMs="<<DWORD(GetTickCount()-c.envelope.stamp)<<" gap="<<detail.gap
+                  <<" fromY="<<before.y<<" havokY="<<h.y<<" landingY="<<point.y
+                  <<" local=("<<c.envelope.local.x<<','<<c.envelope.local.y<<','<<c.envelope.local.z<<')';
+                Record(ev.str());
+            }
+        }
+        if(!recovered) recovered=DeckGroundCoherence::EdgeLanding(surface,h,radius,point,face,belowHull,&detail);
+        if(!recovered && belowHull && mainThread && actor->characterState!=HavokCharacter::MANUAL &&
+           DeckGroundCoherence::SplitAboveHull(Vector(before.x,before.y,before.z),h,PositionOf(b),true))
+        {
+            recovered=RecoverAttachedLanding(surface,actor,h,radius,point,face,detail.reason);
+            if(recovered && !std::strcmp(detail.reason,"attached_vertical"))
+            { sameSpot=true;++c.workRoute.stats.vertical; }
+        }
         if(!recovered && belowHull)
         {
             const Ogre::Vector3 axis=b->getOrientation()*Ogre::Vector3::UNIT_Z;
@@ -5889,9 +6228,21 @@ namespace
                 actor->currentFace==~0U || !c.proxy->validateFaceKey(actor->currentFace),
                 radius,point,face,detail);
         }
+        if(!recovered && belowHull && mainThread && actor->characterState!=HavokCharacter::MANUAL &&
+           RestoreFlightFooting(surface,Vector(before.x,before.y,before.z),h,radius,point,face))
+        {
+            recovered=true;
+            const Vector gap=point-h;
+            detail.reason="committed_footing";detail.gap=sqrt(gap.x*gap.x+gap.z*gap.z);
+            std::ostringstream ev;ev<<"DECK_FLIGHT_FOOTING_RECOVER character="<<c.person.index<<':'<<c.person.serial
+                <<" shift="<<c.shifts<<" retry="<<c.flightFooting.retry<<" ageMs="<<DWORD(GetTickCount()-c.flightFooting.stamp)
+                <<" fromY="<<before.y<<" havokY="<<h.y<<" landingY="<<point.y<<" gap="<<detail.gap;
+            Record(ev.str());
+        }
         if(recovered)
         {
             const Ogre::Vector3 dest(static_cast<float>(point.x),static_cast<float>(point.y),static_cast<float>(point.z));
+            if(mainThread) { c.envelope.clear();c.flightFooting.clear(); }
             // Keep the native job, destination and corridor. Invalidate only
             // the boundary cache at the unsupported position.
             m->pos=dest;m->building=surface.centre.hitObject;m->floorGroup=surface.centre.group();
@@ -5911,21 +6262,23 @@ namespace
             ev<<(recovered?"DECK_EDGE_RECOVER":"DECK_EDGE_REJECT")<<" character="<<c.person.index<<':'<<c.person.serial
               <<" movement="<<before<<" havok=("<<h.x<<','<<h.y<<','<<h.z<<") floor="<<layer
               <<" state="<<static_cast<int>(actor->characterState)<<" shifts="<<c.shifts;
-            if(recovered) ev<<" landing="<<m->pos<<" face="<<face<<" radius="<<radius;
+            if(recovered) ev<<" landing="<<m->pos<<" face="<<face<<" radius="<<radius
+                <<" owner="<<surface.centre.hitObject.index<<':'<<surface.centre.hitObject.serial<<" layer="<<surface.layer;
             else ev<<" reason=no_verified_landing";
-            ev<<" edgeGap="<<detail.gap<<" belowHull="<<belowHull<<" edgeCheck="<<detail.reason;
+            ev<<" sameSpot="<<sameSpot<<" edgeGap="<<detail.gap<<" belowHull="<<belowHull<<" edgeCheck="<<detail.reason;
             Record(ev.str());
         }
         return recovered;
     }
 
-    bool CoherentDeckGround(NativeDeckCharacter::Context& c,CharMovement* m)
+    bool ResolveDeckGround(NativeDeckCharacter::Context& c,CharMovement* m,bool mainThread)
     {
         if(!NativeDeckCharacter::coherentGround || !m || !c.character || m->havokCharacter!=c.character || !FollowEligible(c.person.getCharacter()) ||
             !c.liveShiftVerified || !c.deck.sourceReady() || !c.proxy) return false;
         const Vector h=NativeDeckProbe::Value(NativeDeckProbe::At<TransientSeeds::Point4>(&c.character->position,0))*10.0;
-        if(h.y-m->pos.y>12.0 && RecoverDeckEdge(c,m,h)) return true;
+        if(h.y-m->pos.y>12.0 && RecoverDeckEdge(c,m,h,mainThread)) return true;
         if(c.character->currentFace==~0U || !c.proxy->validateFaceKey(c.character->currentFace)) return false;
+        if(mainThread && m->pos.y-h.y>12.0 && ResolveChildFloor(c,m,h)) return true;
         Vector floor;const unsigned int face=c.deck.closest(h,floor);
         const Ogre::Vector3 before=m->pos;
         if(face==~0U || !DeckGroundCoherence::Candidate(Vector(before.x,before.y,before.z),h,floor)) return false;
@@ -6198,12 +6551,12 @@ namespace
         VehicleCollision::BoundsPolicy boundsPolicy;
         VehicleCollision::BoundsEvidence boundsEvidence;
         unsigned int boundsFast,boundsFallback,boundsChecks;
-        unsigned int supportFull,supportLearned,supportDirect,supportFallback,supportRecovered;
+        unsigned int supportFull,supportLearned,supportDirect,supportFallback,supportRecovered,supportMatched,supportConflict,supportAcquire;
         unsigned int angleReused,angleRebased,angleSkipped,rigidReused,rigidRebased,rigidSkipped;
         unsigned int routeReused,routeWrites,routeUnchanged,taskReused;
         unsigned int selfShapes,triggerShapes,otherShapes,incompleteQueries,sharedForecasts,anchoredFeet;
         unsigned int movedSteps,approachSteps,approachMembers,busyFrames,limitedFrames,crewPublished,crewSkipped,crewChanged,crewBasis;
-        FlightCosts():boundsFast(0),boundsFallback(0),boundsChecks(0),supportFull(0),supportLearned(0),supportDirect(0),supportFallback(0),supportRecovered(0),angleReused(0),angleRebased(0),angleSkipped(0),rigidReused(0),rigidRebased(0),rigidSkipped(0),routeReused(0),routeWrites(0),routeUnchanged(0),taskReused(0),selfShapes(0),triggerShapes(0),otherShapes(0),incompleteQueries(0),sharedForecasts(0),anchoredFeet(0),movedSteps(0),approachSteps(0),approachMembers(0),busyFrames(0),limitedFrames(0),crewPublished(0),crewSkipped(0),crewChanged(0),crewBasis(0) {}
+        FlightCosts():boundsFast(0),boundsFallback(0),boundsChecks(0),supportFull(0),supportLearned(0),supportDirect(0),supportFallback(0),supportRecovered(0),supportMatched(0),supportConflict(0),supportAcquire(0),angleReused(0),angleRebased(0),angleSkipped(0),rigidReused(0),rigidRebased(0),rigidSkipped(0),routeReused(0),routeWrites(0),routeUnchanged(0),taskReused(0),selfShapes(0),triggerShapes(0),otherShapes(0),incompleteQueries(0),sharedForecasts(0),anchoredFeet(0),movedSteps(0),approachSteps(0),approachMembers(0),busyFrames(0),limitedFrames(0),crewPublished(0),crewSkipped(0),crewChanged(0),crewBasis(0) {}
         void report()
         {
             if(visual.n<240) return;
@@ -6232,7 +6585,9 @@ namespace
             boundsFast=boundsFallback=boundsChecks=0;
             detail<<" supportFull="<<supportFull<<" supportLearned="<<supportLearned
                 <<" supportDirect="<<supportDirect<<" supportFallback="<<supportFallback;
-            detail<<" supportRecovered="<<supportRecovered;
+            detail<<" supportRecovered="<<supportRecovered<<" supportMatched="<<supportMatched
+                  <<" supportConflict="<<supportConflict<<" supportAcquire="<<supportAcquire;
+            supportMatched=supportConflict=supportAcquire=0;
             supportFull=supportLearned=supportDirect=supportFallback=supportRecovered=0;
             detail<<" angleReused="<<angleReused<<" angleRebased="<<angleRebased<<" angleSkipped="<<angleSkipped;
             detail<<" rigidReused="<<rigidReused<<" rigidRebased="<<rigidRebased<<" rigidSkipped="<<rigidSkipped;
@@ -6347,7 +6702,8 @@ namespace
     struct DeckWorldStep
     {
         typedef DeckWorldChildStep ChildStep;
-        DeckContext owner;
+        DeckContext owner,retryMember;
+        unsigned int bowMissFace;
         Building* building;Ogre::SceneNode* node;
         std::vector<ChildStep>& children;
         Vector delta,oldOrigin,oldPosition,nextPosition,sceneOrigin;
@@ -6375,6 +6731,7 @@ namespace
              oldShifts(root->shifts),turning(fabs(yaw)>1e-12),deferVisualAndGrid(deferVisGrid),
              localFrame(oldPosition,LocalHeading(oldRotation),nextPosition,0),bodyRenderFrame(localFrame),collision(g_deckCollisionScratch),swept(false)
         {
+            bowMissFace=~0U;
             if(!NativeRigidApi::sceneCoordinatesReady || !(sceneManager=node->getCreator()))
                 throw std::runtime_error("native renderer coordinate contract unavailable");
             const Ogre::Vector3 origin=sceneManager->getRelativeOrigin();sceneOrigin=Vector(origin.x,origin.y,origin.z);
@@ -6884,7 +7241,7 @@ namespace
                 DeckCharacterPolicy::FaceKeyComponent(member.shared->faceComponents,key)==member.shared->primaryComponent;
         }
     };
-    DeckCharacterPolicy::TurnRetryBudget g_turnRetry;
+    DeckCharacterPolicy::ContactRetryBudget g_contactRetry;
     struct DeckMemberStep
     {
         CrewVisual visual;
@@ -6914,13 +7271,14 @@ namespace
         Vector interactionTask;
         size_t actionTag,actionIndex;
         DeckApproach::Plan<TargetKey> approach;
+        int validatedFloor;
         explicit DeckMemberStep(const DeckContext& member)
             : context(member),world(NULL),person(NULL),movement(NULL),ai(NULL),tasks(NULL),oldShifts(0),probeTurn(false),probedTurn(false),turnWitness(~0U) {}
         bool onSurface()
         {
             Character* c=context->person.getCharacter(); CharMovement* m=c?c->getMovement():NULL;
             if(!m || m->havokCharacter!=context->character) return false;
-            CoherentDeckGround(*context,m);
+            ResolveDeckGround(*context,m,true);
             Building* b=context->platform.getBuilding();
             return DeckMemberSupportedOrRepaired(context,b,m,!GangwayOpen(),&probeTurn);
         }
@@ -7018,6 +7376,13 @@ namespace
             if(person && movement->movementMode==MOVE_NORMAL && !movement->animationOverride &&
                feetAnchor.stage(world->localFrame,world->transform,g_interactionVoyage,oldShifts,readFeet(),feet))
                 nextPerson=feetAnchor.after.movement;
+            try
+            {
+                floorContact.prepare(*world,context,feet,oldShifts,context->character->currentFace,
+                    movement->getCurrentFloor());
+            }
+            catch(...) { floorContact.reset(); }
+            world->collision.requireLive();
 
         }
         void prepareApproach(const DeckWorldChildStep& child)
@@ -7035,6 +7400,90 @@ namespace
             actionIndex=index;
             if(approach.writeTask && g_taskProjections.empty()) g_taskProjections.resize(g_deckTaskScratch.size());
         }
+        struct BowQuery
+        {
+            Building* host;
+            int count;
+            DeckGroundCoherence::BowSample result;
+            DeckFloorTrace samples;
+            double feetY;
+            const DeckFloorTrace* distantTrace;
+            BowQuery(Building* b,double y,const DeckFloorTrace* distant):host(b),count(0),
+                result(DeckGroundCoherence::BowMiss),feetY(y),distantTrace(distant) {}
+            DeckGroundCoherence::BowSample sample(const Vector& top)
+            {
+                ++count;
+                physHit probe(true,true,static_cast<float>(top.y-2));
+                UtilityT::traceFloorHeight(probe,Ogre::Vector3(static_cast<float>(top.x),
+                    static_cast<float>(top.y+6),static_cast<float>(top.z)),0);
+                const bool valid=probe.hit && !probe._traceWasAborted;
+                const bool owned=valid && probe.hitObject.isValid() &&
+                    TargetKey(probe.hitObject)==TargetKey(host->getHandle());
+                const DeckFloorTrace::Result row=DeckFloorTrace::classify(0,probe,owned);
+                samples.rows[samples.count++]=row;
+                // A ray through a mesh seam can also reach the ground. Still
+                // require both lateral rays to hit the hull at deck height.
+                if(distantTrace && DeckGroundCoherence::DistantCentreMiss(distantTrace->rows,
+                    distantTrace->count,count,row,feetY,top.y)) return result=DeckGroundCoherence::BowMiss;
+                if(row.background(feetY) && row.background(top.y))
+                    return result=DeckGroundCoherence::BowMiss;
+                result=DeckGroundCoherence::BowHit(probe.hit,probe._traceWasAborted,owned,
+                    valid?Vector(probe.position.x,probe.position.y,probe.position.z):Vector(),
+                    valid?probe.normal.y:0,top);
+                return result;
+            }
+        };
+
+        bool retryBowSupport(const Vector& point,int floor,unsigned int face,bool clean,const DeckFloorTrace& trace,bool recheckObject,bool& uncertain)
+        {
+            const DeckRigid::Transform& pose=world->localFrame.toWorld;
+            Building* host=world->building;
+            Vector top;
+            if(floor!=0 || !DeckGroundCoherence::BowTop(point,pose.after,pose.c,pose.s,top) ||
+                GangwayOpen() || TemplateID(host)!="100005-FloatingBaseMovementLab.mod" ||
+                !context->shared || context->shared!=world->owner->shared ||
+                !(TargetKey(context->platform)==TargetKey(host->getHandle()))) return false;
+
+            const int primary=context->shared->primaryComponent;
+            const std::vector<int>& components=context->shared->faceComponents;
+            Vector nav;
+            unsigned int key=~0U;
+            const bool background=DeckGroundCoherence::BackgroundOnly(trace.rows,trace.count,point.y,top.y);
+            const bool distant=recheckObject &&
+                DeckGroundCoherence::DistantObjectOnly(trace.rows,trace.count,point.y,top.y);
+            if((clean || background || distant) && !trace.seamBlocked && primary>=0 &&
+               NativeDeckCharacter::HasPrimaryComponent(components,primary,face))
+                key=context->deck.closest(top,nav,Vector(6,12,6));
+            const bool sameDeck=key!=~0U && context->proxy->validateFaceKey(key) &&
+                NativeDeckCharacter::HasPrimaryComponent(components,primary,key) &&
+                DeckGroundCoherence::BowFace(top,point,nav,key==face);
+            BowQuery query(host,point.y,distant?&trace:NULL);
+            double offset=0;
+            const bool verified=sameDeck && DeckGroundCoherence::BowSupport(query,point,
+                pose.after,pose.c,pose.s,top,offset);
+            if(query.result==DeckGroundCoherence::BowBlocked) uncertain=false;
+            if(!verified && sameDeck && background && query.result==DeckGroundCoherence::BowMiss &&
+               query.count>=2 && key==face && fabs(top.y-point.y)<=.5 &&
+               fabs(top.y-pose.after.y-SkyGunDeck::BowY)<.01)
+                world->bowMissFace=face;
+            static DWORD lastSuccess=0;
+            const DWORD now=GetTickCount();
+            if(!verified || !lastSuccess || static_cast<DWORD>(now-lastSuccess)>=1000)
+            {
+                if(verified) lastSuccess=now;
+                std::ostringstream ev;ev<<"VEHICLE_BOW_SUPPORT verified="<<verified
+                    <<" character="<<context->person.index<<':'<<context->person.serial
+                    <<" feetY="<<point.y<<" topY="<<top.y<<" gap="<<top.y-point.y
+                    <<" face="<<face<<" navKey="<<key<<" navOK="<<sameDeck<<" clean="<<clean
+                    <<" background="<<background<<" distantObject="<<distant<<" platePrepared="<<floorContact.bowReady<<" rays="<<query.count<<" result="<<static_cast<int>(query.result)
+                    <<" offset="<<offset<<" navPoint=("<<nav.x<<','<<nav.y<<','<<nav.z<<')';
+                trace.describe(ev);
+                if(query.count) query.samples.describe(ev,true);
+                Record(ev.str());
+            }
+            return verified;
+        }
+
         void supportDiagnostic(const physHit& support)
         {
             try
@@ -7078,6 +7527,12 @@ namespace
             }
             catch(...) { Record("VEHICLE_MEMBER_SUPPORT_DIAGNOSTIC_UNAVAILABLE originalFailureRetained=1"); }
         }
+        void requestRecheck(DeckCharacterPolicy::RetryContact::Reason reason)
+        {
+            if(!GangwayOpen() && context->shared && context->shared==world->owner->shared &&
+               g_contactRetry.available(g_interactionVoyage,world->oldShifts))
+                throw DeckCharacterPolicy::RetryContact(reason);
+        }
         void validate()
         {
             try
@@ -7094,40 +7549,166 @@ namespace
                 {
                     context->character->currentFace=repairKey;
                 }
-                else throw std::runtime_error("group member shifted face key invalid");
+                else
+                {
+                    requestRecheck(DeckCharacterPolicy::RetryContact::LostFace);
+                    throw std::runtime_error("group member shifted face key invalid");
+                }
             }
             Vector navigationPoint; unsigned int rotKey=~0U;
             const int floor=movement->getCurrentFloor();
+            validatedFloor=floor;
             const DeckRigid::Transform* moved=&world->localFrame.toWorld;
             physHit support(true,true,static_cast<float>(nextPerson.y-14));
             const Vector point(nextOgre.x,nextOgre.y,nextOgre.z);
             const unsigned int face=context->character->currentFace;
             const bool navOk=!world->turning || DeckMemberNavMeshSupported(context->deck,nextOgre,navigationPoint,rotKey);
-            floorContact.pending.generation=0;
-            bool supportOk=false;
-            if(navOk && !g_diagnostics)
+            bool carried=false;
+            try { carried=navOk && floorContact.confirm(*world,context,point,oldShifts,face,floor); }
+            catch(...) { carried=false; }
+            if(!carried)
             {
-                try { supportOk=floorContact.tryLocal(*world,point,oldShifts,face,floor); }
-                catch(...) { floorContact.pending.generation=0; }
+                if(floorContact.prepared) ++g_flightCosts.supportFallback;
+                if(!floorContact.bowReady) floorContact.reset();
             }
-            if(!supportOk)
+            bool supportOk=false,uncertain=false;
+            DeckFloorTrace trace;
+            if(carried && !g_diagnostics && !floorContact.staged.due())
+            {
+                ++floorContact.staged.uses;
+                ++g_flightCosts.supportDirect;
+                supportOk=true;
+            }
+            else
             {
                 ++g_flightCosts.supportFull;
                 bool empty=false;
-                supportOk=TraceDeckFloor(world->building,nextOgre,floor,support,12.0f,moved,&empty);
-                if(navOk && !g_diagnostics)
+                supportOk=TraceDeckFloor(world->building,nextOgre,floor,support,12.0f,moved,&empty,&trace);
+                const double topY=carried?world->nextPosition.y+floorContact.pending.y:point.y;
+                const bool distant=DeckGroundCoherence::BackgroundOnly(trace.rows,trace.count,point.y,topY);
+                uncertain=!supportOk && !support.hit && !trace.seamBlocked && (empty || distant);
+                if(carried && supportOk && trace.count && trace.rows[0].status==DeckFloorTrace::Result::Ship &&
+                   fabs(trace.rows[0].y-topY)<.025 && floorContact.sameObservation(*world,support))
                 {
-                    try
+                    floorContact.staged.observe(g_crewFrameId);
+                    ++g_flightCosts.supportMatched;
+                }
+                else if(carried && uncertain)
+                {
+                    // Both live shape casts, local geometry, navigation and
+                    // pose agree. A missing scene result earns no audit credit.
+                    supportOk=true;
+                    floorContact.staged=DeckSupportLayer::Audit();
+                    ++g_flightCosts.supportRecovered;
+                    static DWORD last=0;
+                    const DWORD now=GetTickCount();
+                    if(!last || static_cast<DWORD>(now-last)>=1000)
                     {
-                        if(supportOk) floorContact.observe(*world,point,face,floor,support);
-                        else if(empty && (world->turning || DeckMemberNavMeshSupported(context->deck,nextOgre,navigationPoint,rotKey))
-                            && rotKey==face)
-                            supportOk=floorContact.recover(*world,point,oldShifts,face,floor);
+                        last=now;
+                        std::ostringstream ev;ev<<"VEHICLE_RIGID_SUPPORT character="<<context->person.index<<':'<<context->person.serial
+                            <<" slot="<<floorContact.pending.id<<" floor="<<floor<<" face="<<face
+                            <<" gap="<<topY-point.y<<" turning="<<world->turning<<" distant="<<distant;
+                        trace.describe(ev);Record(ev.str());
                     }
-                    catch(...) { floorContact.pending.generation=0; }
+                }
+                else if(carried)
+                {
+                    ++g_flightCosts.supportConflict;
+                    floorContact.reset();
+                }
+                if(!supportOk && navOk && uncertain && floorContact.bowReady)
+                {
+                    try { supportOk=floorContact.confirmBow(*world,context,point,face,floor); }
+                    catch(...) { supportOk=false; }
+                    static DWORD lastPlate=0;
+                    const DWORD now=GetTickCount();
+                    if(!supportOk || !lastPlate || DWORD(now-lastPlate)>=1000)
+                    {
+                        lastPlate=now;
+                        std::ostringstream ev;
+                        ev<<"VEHICLE_BOW_PLATE verified="<<supportOk<<" character="<<context->person.index
+                          <<':'<<context->person.serial<<" slot="<<floorContact.bowSlot<<" face="<<face;
+                        Record(ev.str());
+                    }
+                    if(supportOk) ++g_flightCosts.supportRecovered;
+                }
+                if(!supportOk && navOk && !support.hit)
+                {
+                    // A distant named body is not terrain or support. First roll
+                    // back. On a repeated shift only verified hull hits can clear it.
+                    const bool foreign=!trace.seamBlocked && !GangwayOpen() && floor==0 &&
+                        DeckGroundCoherence::DistantObjectOnly(trace.rows,trace.count,point.y,topY);
+                    if(foreign) uncertain=true;
+                    const bool rechecking=foreign && g_contactRetry.voyage==g_interactionVoyage &&
+                        g_contactRetry.shift==world->oldShifts && g_contactRetry.count>0;
+                    if(!foreign || rechecking)
+                        supportOk=retryBowSupport(point,floor,face,empty,trace,rechecking,uncertain);
                 }
             }
             world->collision.requireLive();
+            // Preserve the normal independent navigation fallback on straight
+            // moves. A failed turning lookup must never grant support here.
+            if(navOk && !supportOk && support.hit && !support._traceWasAborted && IsDeckHostOrChild(world->building,support.hitObject) &&
+                support.position.y<=nextPerson.y+4.0f)
+            {
+                Vector navCheck; unsigned int navKey=~0U;
+                supportOk=DeckMemberNavMeshSupported(context->deck,nextOgre,navCheck,navKey);
+            }
+            // The crew are still at the previous pose. Check a descent in
+            // the proposed frame before a turn can reject the upper feet.
+            if(!supportOk && floor==0 && support.hit && !support._traceWasAborted &&
+               point.y-support.position.y>12 && support.normal.y>=.80f && support.normal.y<=.83f &&
+               !GangwayOpen() && support.hitObject.isValid() &&
+               TargetKey(support.hitObject)==TargetKey(context->platform) &&
+               context->shared==world->owner->shared && floorContact.primary(context,face) &&
+               TemplateID(world->building)=="100005-FloatingBaseMovementLab.mod")
+            {
+                const Vector physical(support.position.x,support.position.y,support.position.z);
+                const Vector normal(support.normal.x,support.normal.y,support.normal.z);
+                const Vector oldH=NativeDeckProbe::Value(NativeDeckProbe::At<TransientSeeds::Point4>(
+                    &context->character->position,0))*10;
+                const Vector h=world->transform.point(oldH);
+                const DeckRigid::Transform basis=moved->inverse();
+                Vector nav;
+                const unsigned int key=context->deck.closest(physical,nav,Vector(2,6,2));
+                const bool primary=floorContact.primary(context,key);
+                const bool matched=primary && DeckGroundCoherence::BowDescent(
+                    basis.point(point),basis.point(h),basis.point(physical),basis.direction(normal),
+                    basis.point(nav),key==face);
+                const bool retry=matched && g_contactRetry.available(g_interactionVoyage,world->oldShifts);
+                std::ostringstream ev;ev<<(retry?"VEHICLE_BOW_DESCENT_RETRY":"VEHICLE_BOW_DESCENT_CHECK")
+                  <<" character="<<context->person.index<<':'<<context->person.serial
+                  <<" gap="<<point.y-physical.y<<" face="<<face<<" nav="<<key<<" shift="<<world->oldShifts
+                  <<" turning="<<world->turning<<" matched="<<matched<<" rampGap="<<h.y-physical.y
+                  <<" primary="<<primary<<" actorXZ="<<h.x-point.x<<','<<h.z-point.z;
+                if(primary) ev<<" navGap="<<nav.y-physical.y;
+                Record(ev.str());
+                if(retry) throw DeckCharacterPolicy::RetryContact(DeckCharacterPolicy::RetryContact::Floor);
+            }
+            if(!supportOk)
+            {
+                // The colliders and private deck have shifted, the crew have
+                // not. A matching child floor can only defer this failed transaction.
+                if(support.hit && !support._traceWasAborted && point.y-support.position.y>12 &&
+                   g_contactRetry.available(g_interactionVoyage,world->oldShifts) &&
+                   floorContact.primary(context,face) && !GangwayOpen() &&
+                   DeckGroundCoherence::RampLayers(trace.rows,trace.count,support.hitObject.index,
+                       support.hitObject.serial,support.position.y))
+                {
+                    const Vector oldH=NativeDeckProbe::Value(NativeDeckProbe::At<TransientSeeds::Point4>(
+                        &context->character->position,0))*10;
+                    const Vector h=world->transform.point(oldH);
+                    bool flat=false;
+                    if(ChildFloorContact(world->building,point,h,support,flat))
+                    {
+                        std::ostringstream ev;ev<<(flat?"VEHICLE_CHILD_LANDING_RETRY character=":"VEHICLE_CHILD_RAMP_RETRY character=")<<context->person.index
+                            <<':'<<context->person.serial<<" gap="<<point.y-support.position.y
+                            <<" havokGap="<<h.y-support.position.y<<" shift="<<world->oldShifts;
+                        Record(ev.str());
+                        throw DeckCharacterPolicy::RetryContact(DeckCharacterPolicy::RetryContact::Floor);
+                    }
+                }
+            }
             if(!navOk && !(supportOk && ConfirmedMainDeckFace(context,world->building,nextOgre,floor,navigationPoint,rotKey,moved,&support)))
             {
                 DeckCharacterPolicy::TurnContact afterTurn;
@@ -7138,7 +7719,7 @@ namespace
                     // A before-pose ray cannot be taken after the world moved.
                     // Roll this entire step back and arm only this member.
                     probeTurn=true;
-                    throw DeckCharacterPolicy::RetryTurnContact();
+                    throw DeckCharacterPolicy::RetryContact();
                 }
                 if(owned && beforeTurn.matches(afterTurn))
                 {
@@ -7147,6 +7728,7 @@ namespace
                 }
                 if(turnWitness==~0U)
                 {
+                    requestRecheck(DeckCharacterPolicy::RetryContact::TurnSurface);
                     std::ostringstream ev;ev<<"VEHICLE_TURN_CONTACT_REJECT character="<<context->person.index<<':'<<context->person.serial
                         <<" face="<<face<<" beforeValid="<<beforeTurn.valid<<" beforeGap="<<beforeTurn.gap
                         <<" afterValid="<<afterTurn.valid<<" afterGap="<<afterTurn.gap
@@ -7157,20 +7739,37 @@ namespace
                 world->collision.requireLive();
                 supportOk=true; // retain original face, feet, path and AI
             }
-            if(!supportOk && support.hit && !support._traceWasAborted && IsDeckHostOrChild(world->building,support.hitObject) &&
-                support.position.y<=nextPerson.y+4.0f)
-            {
-                Vector navCheck; unsigned int navKey=~0U;
-                supportOk=DeckMemberNavMeshSupported(context->deck,nextOgre,navCheck,navKey);
-            }
             if(!supportOk)
             {
+                // Query uncertainty can defer a step, never commit one. The
+                // retry budget is shared by all members and both failure paths.
+                if(uncertain && !GangwayOpen() && floorContact.primary(context,face) &&
+                   DeckMemberNavMeshSupported(context->deck,nextOgre,navigationPoint,rotKey) &&
+                   floorContact.primary(context,rotKey) && fabs(navigationPoint.y-point.y)<=24.0 &&
+                   g_contactRetry.available(g_interactionVoyage,world->oldShifts))
+                {
+                    std::ostringstream retry;retry<<"VEHICLE_SUPPORT_UNCERTAIN character="<<context->person.index<<':'<<context->person.serial
+                        <<" face="<<face<<" floor="<<floor<<" shift="<<world->oldShifts;
+                    trace.describe(retry);Record(retry.str());
+                    throw DeckCharacterPolicy::RetryContact(DeckCharacterPolicy::RetryContact::Floor);
+                }
+                if(!support._traceWasAborted && !trace.seamBlocked &&
+                   (!support.hit || IsDeckHostOrChild(world->building,support.hitObject)))
+                    requestRecheck(DeckCharacterPolicy::RetryContact::FloorSurface);
                 std::ostringstream event;event<<"VEHICLE_MEMBER_SUPPORT_REJECT character="<<context->person.index<<':'<<context->person.serial
                     <<" hit="<<support.hit<<" aborted="<<support._traceWasAborted<<" hitOwner="<<support.hitObject.index<<':'<<support.hitObject.serial
                     <<" root="<<context->platform.index<<':'<<context->platform.serial<<" expectedY="<<nextPerson.y<<" physical="<<support.position
                     <<" gap="<<support.position.y-nextPerson.y<<" privateFace="<<context->character->currentFace<<" yaw="<<world->transform.angle;
+                const Vector hp=NativeDeckProbe::Value(NativeDeckProbe::At<TransientSeeds::Point4>(&context->character->position,0))*10;
+                event<<" havok=("<<hp.x<<','<<hp.y<<','<<hp.z<<')';
+                trace.describe(event);
                 Record(event.str());supportDiagnostic(support);throw std::runtime_error("translated physical deck does not support group member");
             }
+            }
+            catch(const DeckCharacterPolicy::RetryContact&)
+            {
+                world->retryMember=context;
+                throw;
             }
             catch(const std::exception& e)
             {
@@ -7286,6 +7885,7 @@ namespace
 
     void ReleaseDeckMotionScratch()
     {
+        g_memberRecheck.clear();
         ResetDriverInput();ResetTerrainFollowRuntime(false);g_freeFlight.stop();g_yaw.stop();g_cruiseClock.reset();g_cruiseStamp.QuadPart=0;
         ClearDeckStepCache();ClearFlightTerrain();
         g_stepChildScratch.clear();g_visualChildScratch.clear();g_flightCosts=FlightCosts();
@@ -7462,6 +8062,8 @@ namespace
         SyncDeckMountVisuals(b,childBuildings,false);
     }
 
+#include "DeckMemberRecoveryRuntime.inc"
+
     bool UpdateFreeFlightSubstep(float elapsed,bool deferVisualAndGrid)
     {
         if((StationLocked() && !(g_altMooredAdjust && g_altPhase!=ALT_IDLE)) || (GroundLocked() && g_altPhase==ALT_IDLE))
@@ -7491,6 +8093,21 @@ namespace
         if(!ou->isPaused() && elapsed>0) g_freeReport+=elapsed;
         if(g_avoidanceClimb && !g_freeFlight.altitudeActive())
         { g_avoidanceClimb=false;g_collisionNotice.clear();Record("VEHICLE_CLIMB_COMPLETE maintainWorldHeight=1 automaticDescent=0"); }
+        if(g_freeFlight.waitingForRegion())
+        {
+            const Vector& v=g_freeFlight.corridor();
+            const Ogre::Vector3 check(static_cast<float>(v.x),static_cast<float>(v.y),static_cast<float>(v.z));
+            const DeckCruise::RegionState state=DeckRegionState(b,check,g_freeFlight.corridorRadius());
+            if(DeckCruise::CanWait(state)) return false;
+            if(!g_freeFlight.releaseRegion(state))
+            {
+                g_drivePointInput.block();FinishFreeFlight("braking corridor unavailable");
+                FreeFlightNotice(L"前方区域不可用，已停航。请更改航线。");
+                return false;
+            }
+            g_collisionForecastStamp=0;g_collisionForecastFrame=0;
+            Record("VEHICLE_CORRIDOR_READY: original footprint loaded; rechecking route from rest");
+        }
         const DeckCruise::Controller previousCruise=g_freeFlight;
         const DeckYaw::Controller previousYaw=g_yaw;
         const DeckDrive::Mode movingMode=g_freeFlight.mode();
@@ -7515,6 +8132,10 @@ namespace
         if(!DeckCruise::Integrate(g_freeFlight,g_yaw,elapsed,current,Vector(f.x,0,f.z),waypointTurn,radius,requested,yaw,slices))
         {
             g_freeFlight=previousCruise;g_yaw=previousYaw;
+            std::ostringstream ev;ev<<"VEHICLE_INTERVAL_REJECT dt="<<elapsed<<" slices="<<slices
+                <<" radius="<<radius<<" vertical="<<previousCruise.verticalSpeed()
+                <<" speed="<<previousCruise.horizontalSpeed()<<" yaw="<<yaw;
+            Record(ev.str());
             FinishFreeFlight("invalid swept integration interval");return false;
         }
         const Ogre::Vector3 destination(static_cast<float>(requested.x),static_cast<float>(requested.y),static_cast<float>(requested.z));
@@ -7554,6 +8175,15 @@ namespace
             world.swept=true;
             NativeDeckCharacter::registry.snapshot(g_deckStepMembers);
             const DeckMembers& members=g_deckStepMembers;
+            // The checked passenger must participate in the retried transaction,
+            // even if the clock had no substep available on the recheck frame.
+            const DeckContext required=g_memberRecheck.pending?g_memberRecheck.member.lock():DeckContext();
+            if(g_memberRecheck.pending && (!g_memberRecheck.checked || !required || !owner->shared ||
+               g_memberRecheck.owner.lock()!=owner || required->shared!=owner->shared || GangwayOpen() ||
+               !g_memberRecheck.window.current(g_interactionVoyage,owner->shifts,required->shifts,
+                   DeckChildGeneration(),owner->shared->navChildFingerprint,GetTickCount()) ||
+               std::find(members.begin(),members.end(),required)==members.end()))
+                throw std::runtime_error("passenger changed after rollback");
             g_deckSteps.clear(); g_deckSteps.reserve(members.size()); g_deckTaskScratch.clear();
             g_deckStepPerformance.people=members.size(); g_deckStepPerformance.edges=g_deckStepPerformance.snapshotBytes=0;
             for(size_t i=0;i<members.size();++i)
@@ -7562,7 +8192,24 @@ namespace
                 {
                     boost::shared_ptr<DeckMemberStep>& cached=g_deckStepCache[members[i]->character];
                     if(!cached || cached->context!=members[i]) cached.reset(new DeckMemberStep(members[i]));
-                    if(!cached->onSurface()) { DetachDeckPassenger(members[i],"left independent surface before live step"); continue; }
+                    if(!cached->onSurface())
+                    {
+                        Character* c=members[i]->person.getCharacter();
+                        if(FollowEligible(c) && PendingDeckSeparation(members[i],b,c->getMovement()))
+                        {
+                            const bool retry=g_contactRetry.take(g_interactionVoyage,owner->shifts);
+                            std::ostringstream ev;ev<<"DECK_SPLIT_HOLD character="<<members[i]->person.index<<':'
+                                <<members[i]->person.serial<<" shift="<<owner->shifts<<" retry="<<retry
+                                <<" afterRollback="<<members[i]->flightFooting.retry<<" retained="<<members.size()
+                                <<" movement="<<c->getMovement()->pos;
+                            Record(ev.str());
+                            if(!retry) throw std::runtime_error("unresolved deck height separation");
+                            g_freeFlight=previousCruise;g_yaw=previousYaw;
+                            return false;
+                        }
+                        if(required==members[i]) throw std::runtime_error("passenger lost after rollback");
+                        DetachDeckPassenger(members[i],"left independent surface before live step"); continue;
+                    }
                     cached->capture(world); g_deckSteps.push_back(cached.get());
                     g_deckTaskScratch.insert(g_deckTaskScratch.end(),cached->locations.begin(),cached->locations.end());
                 }
@@ -7589,22 +8236,58 @@ namespace
             if(!g_deferredFlight.current(b))
             { g_freeStepQueueBusy=true;g_freeFlight=previousCruise;g_yaw=previousYaw;return false; }
             try { DeckGroup::Apply(world,g_deckSteps); }
-            catch(const DeckCharacterPolicy::RetryTurnContact&)
+            catch(const DeckCharacterPolicy::RetryContact& retry)
             {
                 // Apply rethrows the original signal only after a complete
                 // rollback. A rollback error follows the normal stop path.
-                if(!owner->liveShiftVerified || !owner->liveRigidVerified ||
+                if(!owner->liveShiftVerified || !owner->liveRigidVerified || owner->shifts!=world.oldShifts ||
                     !owner->sameRotation(b->getOrientation()) ||
                     !DeckCharacterPolicy::SamePlatformPose(before,PositionOf(b)))
-                    throw std::runtime_error("turn retry pose mismatch");
-                if(!g_turnRetry.take(g_interactionVoyage,owner->shifts))
+                    throw std::runtime_error("contact retry pose mismatch");
+                if(world.retryMember) world.retryMember->flightFooting.retry=true;
+                if(!g_contactRetry.take(g_interactionVoyage,owner->shifts))
                     throw std::runtime_error("turn contact retry limit");
                 g_freeFlight=previousCruise;g_yaw=previousYaw;
                 g_collisionForecastStamp=0;g_collisionForecastFrame=0;
-                Record("VEHICLE_TURN_CONTACT_RETRY committed=0 previousPoseRestored=1");
+                if(retry.reason==DeckCharacterPolicy::RetryContact::Floor)
+                {
+                    if(world.bowMissFace!=~0U && world.retryMember)
+                    {
+                        const hand& who=world.retryMember->person;
+                        const double oldSpan=g_cruiseClock.bow.span(g_interactionVoyage);
+                        g_cruiseClock.bow.rolledBack(g_interactionVoyage,owner->shifts,who.index,who.serial,world.bowMissFace);
+                        const double span=g_cruiseClock.bow.span(g_interactionVoyage);
+                        if(span!=oldSpan)
+                        {
+                            std::ostringstream ev;ev<<"VEHICLE_BOW_SWEEP character="<<who.index<<':'<<who.serial
+                                <<" face="<<world.bowMissFace<<" shift="<<owner->shifts
+                                <<" previous="<<oldSpan<<" span="<<span;
+                            Record(ev.str());
+                        }
+                    }
+                    std::ostringstream ev;ev<<"VEHICLE_SUPPORT_RETRY committed=0 previousPoseRestored=1 attempt="
+                        <<g_contactRetry.count<<" shift="<<owner->shifts<<" failedDt="<<elapsed
+                        <<" nextSpan="<<(std::min)(g_cruiseClock.bow.span(g_interactionVoyage),g_contactRetry.count==1?2.0:.5);
+                    Record(ev.str());
+                }
+                else if(retry.reason==DeckCharacterPolicy::RetryContact::Turn)
+                    Record("VEHICLE_TURN_CONTACT_RETRY committed=0 previousPoseRestored=1");
+                else
+                {
+                    if(!world.retryMember || !owner->shared || world.retryMember->shared!=owner->shared)
+                        throw std::runtime_error("recheck passenger unavailable");
+                    g_memberRecheck.arm(owner,world.retryMember,DeckChildGeneration());
+                    std::ostringstream ev;ev<<"DECK_MEMBER_RETRY character="<<world.retryMember->person.index<<':'
+                       <<world.retryMember->person.serial<<" shift="<<owner->shifts<<" committed=0 restored=1 attempt="
+                       <<g_contactRetry.count<<" reason="<<(retry.reason==DeckCharacterPolicy::RetryContact::LostFace?
+                       "face":retry.reason==DeckCharacterPolicy::RetryContact::TurnSurface?"turn":"support");
+                    Record(ev.str());
+                }
                 return false;
             }
             committed=true;
+            if(g_memberRecheck.pending) g_memberRecheck.clear();
+            g_cruiseClock.bow.committed(g_interactionVoyage,world.oldShifts);
             g_localMotion.heading.publish();
             g_localMotion.bodyPoints.publish(world.bodyRenderFrame);
             if(world.turning) g_localMotion.bodyAngles.publish();
@@ -7613,12 +8296,19 @@ namespace
             // frame-boundary race with simulation, saving and final braking.
             PublishDeckCargo(b);
             size_t localApproaches=0;
+            const bool sealed=!GangwayOpen();
+            const DWORD stamp=GetTickCount();
+            const unsigned int generation=DeckChildGeneration();
             for(size_t i=0;i<g_deckSteps.size();++i)
             {
                 DeckApproach::Plan<TargetKey>& plan=g_deckSteps[i]->approach;
                 if(plan.prepared) ++localApproaches;
                 plan.publish(world.localFrame);
                 DeckMemberStep& m=*g_deckSteps[i];
+                if(sealed && m.context->shared)
+                    m.context->flightFooting.publish(m.nextPerson,m.validatedFloor,m.context->shifts,stamp,
+                        generation,m.context->shared->navChildFingerprint);
+                else m.context->flightFooting.clear();
                 if(m.feetAnchor.prepared && m.feetAnchor.reused) ++g_flightCosts.anchoredFeet;
                 m.feetAnchor.publish(g_interactionVoyage,m.context->shifts);
                 m.floorContact.publish(m.context->shifts);
@@ -7640,6 +8330,14 @@ namespace
                 g_flightCosts.routeReused+=m.route.points.reused;
                 g_flightCosts.routeWrites+=m.route.writes;
                 g_flightCosts.routeUnchanged+=m.route.unchanged;
+            }
+            if(g_contactRetry.voyage==g_interactionVoyage && g_contactRetry.count &&
+               g_contactRetry.shift==world.oldShifts)
+            {
+                std::ostringstream ev;ev<<"VEHICLE_SUPPORT_RESUME committed=1 shift="<<world.oldShifts
+                    <<" retries="<<g_contactRetry.count<<" dt="<<elapsed
+                    <<" distance="<<DeckCruise::Length(next-before)<<" passengers="<<g_deckSteps.size();
+                Record(ev.str());
             }
             ++g_flightCosts.movedSteps;
             if(localApproaches) ++g_flightCosts.approachSteps;
@@ -7673,7 +8371,7 @@ namespace
                     <<" reverse="<<g_freeFlight.reversing()<<" yawRadians="<<yaw<<" yawRate="<<g_yaw.rate()<<" simMultiplier="<<g_gameMultiplier<<" dt="<<elapsed
                     <<" slices="<<slices<<" speed="<<g_freeFlight.horizontalSpeed()<<" setSpeed="<<g_driveSpeed<<" selectedGameSpeed="<<(g_selectedGameSpeed?*g_selectedGameSpeed:-1)<<" frameMultiplier="<<ou->getFrameSpeedMultiplier()
                     <<" collisionHardQueries="<<g_collisionHardQueries<<" collisionSweeps="<<g_collisionSweeps<<" collisionNarrowTests="<<g_collisionNarrowTests<<" collisionShapes="<<g_collisionShapes<<" collisionMaxMs="<<g_collisionMaxSeconds*1000
-                    <<" droppedSimSeconds="<<g_cruiseClock.dropped()<<" maxSubsteps="<<DeckCruise::MAX_SUBSTEPS
+                    <<" bowSpan="<<g_cruiseClock.bow.span(g_interactionVoyage)<<" droppedSimSeconds="<<g_cruiseClock.dropped()<<" maxSubsteps="<<DeckCruise::MAX_SUBSTEPS
                     <<" localApproaches="<<localApproaches<<" localFacilities="<<g_localMotion.owners.size()<<" localActors="<<g_localMotion.actorCount
                     <<" localReused="<<g_localMotion.simulation.reused<<" localRebased="<<g_localMotion.simulation.rebased
                     <<" localBypassed="<<g_localMotion.simulation.bypassed
@@ -7696,6 +8394,8 @@ namespace
             const std::string failure(error.what());
             if(failure.find("shape")!=std::string::npos)
                 FreeFlightNotice(L"航行停止：碰撞姿态同步异常，已尝试回滚。请反馈日志。");
+            else if(failure=="unresolved deck height separation")
+                FreeFlightNotice(L"已暂停航行，乘员高度异常，暂时无法确认安全落脚点。请检查楼梯和楼层。");
             else if(failure=="translated physical deck does not support group member")
                 FreeFlightNotice(L"已停航，未能确认乘员脚下的甲板支撑。请检查乘员位置并反馈日志。");
             else if(failure=="rotated private deck does not support group member")
@@ -7712,7 +8412,7 @@ namespace
         { if(FlightMotionActive()) FinishFreeFlight("steady flight clock unavailable");return; }
         const double realElapsed=g_cruiseStamp.QuadPart?static_cast<double>(now.QuadPart-g_cruiseStamp.QuadPart)/frequency.QuadPart:0;
         g_cruiseStamp=now;
-        if(!FlightMotionActive()) { g_cruiseClock.reset();g_cruiseLimited=false;FlushDeferredFlightPhysics(g_target.getBuilding(),"flight_inactive");return; }
+        if(!FlightMotionActive()) { g_memberRecheck.clear();g_cruiseClock.reset();g_cruiseLimited=false;FlushDeferredFlightPhysics(g_target.getBuilding(),"flight_inactive");return; }
         if(!g_timeReady) { FinishFreeFlight("simulation multiplier not verified");return; }
         if(ou->isPaused())
         {
@@ -7729,6 +8429,25 @@ namespace
         { FinishFreeFlight("invalid native simulation multiplier");return; }
         g_cruiseClock.begin(realElapsed,g_gameMultiplier,ou->isPaused());
         Building* frameShip=g_target.getBuilding();
+        if(g_memberRecheck.pending && g_memberRecheck.window.voyage!=g_interactionVoyage)
+            g_memberRecheck.clear();
+        if(g_memberRecheck.pending && !g_memberRecheck.checked)
+        {
+            // Never resurrect a stopped or replaced command. The clock loses
+            // any waiting time, and the next step repeats all collision tests.
+            const RecheckResult result=RecheckDeckMember(frameShip,g_memberRecheck,false);
+            if(result==RecheckWait) { g_cruiseClock.discard();return; }
+            std::ostringstream ev;ev<<"DECK_MEMBER_RECHECK shift="<<g_memberRecheck.window.step
+                <<" proceed="<<(result==RecheckReady)<<" checks="<<g_memberRecheck.misses;
+            Record(ev.str());
+            g_memberRecheck.checked=result==RecheckReady;
+            if(result==RecheckStop)
+            {
+                g_drivePointInput.block();FinishFreeFlight("unverified passenger after rollback");
+                FreeFlightNotice(L"航行已停止，无法确认乘员的安全落脚点，请检查甲板和楼层。");
+                return;
+            }
+        }
         if(frameShip && (g_deferredFlight.active || g_deferredFlight.nativeOnly)) PublishFlightCenter(frameShip);
         const LONG curChildEpoch=InterlockedCompareExchange(&g_deckFlightChildEpoch,0,0);
         if(g_deferredFlight.active && (g_deferredFlight.childEpoch!=curChildEpoch || !g_deferredFlight.lifetime || !g_deferredFlight.lifetime->clean() || !frameShip || !(TargetKey(g_deferredFlight.host)==TargetKey(frameShip->getHandle()))))
@@ -7739,6 +8458,7 @@ namespace
                 BeginDeferredFlightPhysics(activeOwner,frameShip);
         }
         ++g_crewFrameId;
+        const DeckContext frameOwner=NativeDeckCharacter::registry.get();
         bool frameDirty=false;
         Vector frameStartPos;
         Ogre::Quaternion frameStartRot(Ogre::Quaternion::IDENTITY);
@@ -7752,7 +8472,9 @@ namespace
             double yawRadius=std::sqrt(x*x+z*z);
             if(TemplateID(b)=="100005-FloatingBaseMovementLab.mod" && yawRadius<920.0) yawRadius=920.0;
             const double vRate=g_freeFlight.altitudeActive()?(std::max)(fabs(g_freeFlight.verticalSpeed()),DeckCruise::LIFT_SPEED):fabs(g_freeFlight.verticalSpeed());
-            const double dt=g_cruiseClock.takeFlight(g_freeFlight.horizontalSpeed(),g_yaw.rate(),yawRadius,mayYaw,vRate);
+            const unsigned int retries=frameOwner && g_contactRetry.voyage==g_interactionVoyage &&
+                g_contactRetry.shift==frameOwner->shifts?g_contactRetry.count:0;
+            const double dt=g_cruiseClock.takeFlight(g_freeFlight.horizontalSpeed(),g_yaw.rate(),yawRadius,mayYaw,vRate,retries,g_interactionVoyage);
             if(dt<=0) break;
             if(!frameDirty) { frameShip=b;frameStartPos=PositionOf(b);frameStartRot=b->getOrientation(); }
             g_freeStepQueueBusy=false;
@@ -7812,6 +8534,7 @@ namespace
                 const DeckMembers scrubMembers=NativeDeckCharacter::registry.all();
                 for(size_t mi=0;mi<scrubMembers.size();++mi)
                 {
+                    if(g_memberRecheck.pending && g_memberRecheck.member.lock()==scrubMembers[mi]) continue;
                     Character* mc=scrubMembers[mi]->person.getCharacter();
                     if(mc)
                     {
@@ -8367,6 +9090,7 @@ namespace
         for (size_t i = 0; i < g_passengers.size(); ++i)
         {
             Passenger& p = g_passengers[i];
+            p.raised.samples=0;
             Character* c = p.character.getCharacter();
             if (!c || c->getFaction() != ou->player->getFaction() || c->isDead() || c->isBeingCarried() || c->isRagdoll())
             { Record("PASSENGER_SKIPPED: no longer a valid standing player character."); continue; }
@@ -8375,6 +9099,8 @@ namespace
             Ogre::Vector3 destination(static_cast<float>(p.destination.x),
                 static_cast<float>(p.destination.y),static_cast<float>(p.destination.z));
             NavigationProbe nav = ProbeNavigation(destination);
+            if(p.fromNativeRoom && !nav.accepted)
+            { ++noNavigation;Record("DECK_LOAD_CREW_REJECT reason=landing_changed");continue; }
             if (!nav.accepted)
             {
                 Ogre::Vector3 fallbackPos;
@@ -8428,9 +9154,12 @@ namespace
                 << " cachedPathDestination=" << movement->pathDestination;
             Record(event.str());
         }
+        g_savedRejoins.clear();g_rejoinHost=TargetKey(g_target);
+        g_reviewCrewHandoff=!allowUnverifiedFallback &&
+            ((g_follow.active() && HelmRecovering()) || (g_loadRecoveryPending && g_loadRecoveryBound));
         g_observingPassengers = moved > 0;
-        g_passengerTime = 0;
-        g_passengerSample = 0;
+        g_passengerReview=PassengerTransfer::Review(moved && !allowUnverifiedFallback && !noNavigation &&
+            moved==g_passengers.size() && OwnVehicle(host) && !GangwayOpen());
         std::wostringstream caption;
         caption << L"乘员：" << moved << L" 名已随动；正在复查承载。";
         if (!moved) caption.str(L"未搬运角色：当前没有可用的平台乘员。");
@@ -8442,26 +9171,61 @@ namespace
     void ObservePassengers(float elapsed)
     {
         if (!g_observingPassengers || ou->isPaused()) return;
-        g_passengerTime += elapsed > 0 ? elapsed : 0;
-        const float samples[] = {0.5f, 1.5f, 3.0f};
-        if (g_passengerSample >= 3 || g_passengerTime < samples[g_passengerSample]) return;
+        PassengerTransfer::Review& review=g_passengerReview;
+        if(!review.due(elapsed)) return;
+        const bool available=ou->navmesh && ou->navmesh->generator && ou->physics;
+        const bool generating=available && ou->navmesh->isGenerating();
+        const bool queued=available && !ou->physics->queuesAreClearMT();
+        const bool open=GangwayOpen();
+        const bool ready=available && !generating && !queued && !open;
+        bool settled=available && !open;
+        const bool fast=review.fast;
+        const char* reason=!available?"unavailable":open?"gangway":"busy";
+        size_t failed=g_passengers.size();
         size_t supported = 0, dropped = 0;
         for (size_t i = 0; i < g_passengers.size(); ++i)
         {
-            const Passenger& p = g_passengers[i];
+            Passenger& p = g_passengers[i];
             if (!p.moved) continue;
             Character* c = p.character.getCharacter();
             CharMovement* movement = c ? c->getMovement() : NULL;
-            if (!movement) continue;
+            if (!movement)
+            {
+                p.raised.samples=0;
+                if(settled) { failed=i;reason="missing";settled=false; }
+                continue;
+            }
             const Ogre::Vector3 actual = movement->getPosition();
             const hand support = movement->isStandingOnSomething();
             const bool onTarget = IsDeckHostOrChild(g_target.getBuilding(), support);
             const NavigationProbe nav = ProbeNavigation(actual);
             const bool fell = PassengerTransfer::Dropped(Vector(actual.x,actual.y,actual.z),p.destination);
+            if(fast && settled && !ready)
+            {
+                // Even during a rebuild, a missing ship witness or an
+                // unverified drop must not be hidden by a global busy flag.
+                if(!PassengerTransfer::BusyWitness(onTarget,nav.accepted))
+                { settled=false;failed=i;reason="passenger"; }
+            }
+            const unsigned int face=movement->havokCharacter?movement->havokCharacter->_getFaceKey():~0U;
+            const bool live=ready && (g_reviewCrewHandoff || (fast && settled)) && face!=~0U &&
+                ou->navmesh->validateFaceKey(face);
+            if(fast && settled && ready)
+            {
+                // A stationary worker can have no standing handle. Verify a
+                // real ship floor instead of accepting a nearby terrain face.
+                const bool surface=onTarget || (nav.accepted && live && DeckCharacterSupported(c,g_target.getBuilding()));
+                settled=PassengerTransfer::Settled(surface,nav.accepted,nav.sameBuilding,live,fell);
+                if(!settled) { failed=i;reason="passenger"; }
+            }
+            if(g_reviewCrewHandoff)
+                p.raised.observe(TargetKey(support),live && onTarget && !nav.accepted && support.isValid() &&
+                    !movement->isCurrentlyMoving() && PassengerTransfer::RaisedAtTransfer(
+                        p.destination,Vector(actual.x,actual.y,actual.z)));
             if (onTarget && nav.accepted) ++supported;
             if (fell) ++dropped;
             std::ostringstream event;
-            event << "PASSENGER_OBSERVE t=" << g_passengerTime << " character=" << p.character.index << ':' << p.character.serial
+            event << "PASSENGER_OBSERVE t=" << review.elapsed << " character=" << p.character.index << ':' << p.character.serial
                 << " actual=" << actual << " expectedY=" << p.destination.y << " support=" << support.index << ':' << support.serial
                 << " onTarget=" << onTarget << " dropped=" << fell
                 << " navAccepted=" << nav.accepted << " navPoint=" << nav.nearest << " face=" << nav.key
@@ -8471,11 +9235,30 @@ namespace
                 << " cachedPathDestination=" << movement->pathDestination;
             Record(event.str());
         }
-        ++g_passengerSample;
-        if (g_passengerSample >= 3)
+        review.observe(ready,settled);
+        if(fast && (!review.fast || !ready))
+        {
+            std::ostringstream ev;
+            ev<<(review.fast?"PASSENGER_REVIEW_BUSY":"PASSENGER_REVIEW_EXTENDED")
+              <<" reason="<<(ready && settled?"window":reason)<<" t="<<review.elapsed
+              <<" generating="<<generating<<" queued="<<queued<<" gangway="<<open<<" busy="<<review.busy;
+            if(failed<g_passengers.size()) ev<<" character="<<g_passengers[failed].character.index
+                <<':'<<g_passengers[failed].character.serial;
+            Record(ev.str());
+        }
+        if(review.complete())
         {
             g_observingPassengers = false;
             g_lastDropped = dropped;
+            if(g_reviewCrewHandoff)
+                for(size_t i=0;i<g_passengers.size();++i)
+                    if(g_passengers[i].moved && g_passengers[i].raised.ready())
+                        g_savedRejoins.push_back(g_passengers[i]);
+            g_reviewCrewHandoff=false;
+            std::ostringstream ev;ev<<"PASSENGER_REVIEW_COMPLETE fast="<<review.fast
+                <<" elapsed="<<review.elapsed<<" supported="<<supported<<" lowered="<<dropped
+                <<" busy="<<review.busy<<" streak="<<review.streak<<" recheck="<<g_savedRejoins.size();
+            Record(ev.str());
             std::wostringstream caption;
             caption << L"乘员复查：平台支撑 " << supported << L" 名；高度下降 " << dropped << L" 名。";
             SetText(g_passengerStatus, caption.str());
@@ -8622,7 +9405,7 @@ namespace
         g_seedZonePending = false;
         g_auto.cancel();
         g_observingPassengers = false;
-        g_sync.fail();
+        g_sync.fail();g_origin.reset();
         g_callbacks.stop();
         Status(L"同步未完成。请重载测试档，再把结果反馈给我。", std::string("SYNC_FAILED: ") + reason);
         SetText(g_syncStatus, SyncCaption());
@@ -8688,6 +9471,7 @@ namespace
             g_callbacks.begin(g_target);
             if (!g_sync.begin()) { g_callbacks.stop(); return; }
             g_syncCells.clear(); g_syncStarted=GetTickCount();
+            g_syncCoverageReview.reset();g_deckNavReady=false;g_deckNavWait=g_nextDeckProbe=0;
             RequestPhysical(GameWorld::SYS_DESTROY_PHYSICAL);
             std::ostringstream event;
             event << "SYNC_BEGIN handle=" << g_target.index << ':' << g_target.serial
@@ -8759,7 +9543,9 @@ namespace
             const float activeTime = o.paused || elapsed < 0 ? 0 : elapsed;
             g_deckNavWait += activeTime;
             g_nextDeckProbe += activeTime;
-            if (g_nextDeckProbe >= 0.25f && !o.navigationBusy)
+            if(o.navigationBusy || !o.physicsQuiet || !o.physicalReady || o.paused)
+            { g_syncCoverageReview.reset();g_deckNavReady=false; }
+            else if (g_nextDeckProbe >= 0.25f)
             {
                 g_nextDeckProbe = 0;
                 g_deckNavReady = true;
@@ -8769,7 +9555,26 @@ namespace
                     if (!ProbeNavigation(Ogre::Vector3(static_cast<float>(p.x),static_cast<float>(p.y),static_cast<float>(p.z))).accepted)
                     { g_deckNavReady = false; break; }
                 }
-                if(InspectDeckCoverage(b)) g_deckNavReady=false;
+                std::vector<size_t> missing;
+                InspectDeckCoverage(b,&missing);
+                if(!missing.empty())
+                {
+                    bool drained=!g_seedZonePending && !g_syncCells.empty() && ou->zoneMgr && OwnVehicle(b);
+                    for(size_t i=0;drained && i<g_syncCells.size();++i)
+                    {
+                        ZoneMap* zone=ou->zoneMgr->getZoneMap(g_syncCells[i].x,g_syncCells[i].z);
+                        drained=zone && zone->isLoadedMT() && !ou->navmesh->generator->hasJob(zone);
+                    }
+                    g_deckNavReady=g_syncCoverageReview.sample(g_coverageLocal.size(),missing,drained,
+                        g_deckNavReady,!g_passengers.empty());
+                    if(g_deckNavReady && g_syncCoverageReview.repeats==3)
+                    {
+                        std::ostringstream ok;ok<<"SYNC_COVERAGE_STABLE passengers="<<g_passengers.size()
+                            <<" missing="<<missing.size()<<" elapsed="<<g_deckNavWait;
+                        Record(ok.str());
+                    }
+                }
+                else g_syncCoverageReview.reset();
             }
             // Allow queued native generation/application to catch up before the
             // final query. Missing surfaces remain a reported failure to carry,
@@ -8868,7 +9673,7 @@ namespace
             state.bounds = g_newBounds;
             state.position = b->pos;
             state.dirty = false;
-            state.displacedNavigation=false;
+            state.displacedNavigation=false;g_origin.reset();
             g_callbacks.stop();
             b->recalculateWorldAABB();
             std::ostringstream boundsEvent;
@@ -8917,6 +9722,20 @@ namespace
     {
         g_saveCaptureReason=reason; Record(std::string("DECK_SAVE_CAPTURE_EMPTY reason=")+reason);
         return DeckSave::Snapshot();
+    }
+
+    bool CaptureChildRecord(Building* b,Building* cb,const Ogre::Quaternion& invHost,
+        const std::string& cuid,const std::string& ctmpl,DeckSave::BuildingRecord& rec)
+    {
+        rec.identity=SaveIdentity(cb->getHandle());
+        rec.instanceID=cuid; rec.templateID=ctmpl;
+        const Ogre::Vector3 relPos=invHost*(cb->pos-b->pos);
+        rec.localPosition=Vector(relPos.x,relPos.y,relPos.z);
+        Ogre::Quaternion relRot=invHost*cb->getOrientation(); relRot.normalise();
+        rec.lw=relRot.w; rec.lx=relRot.x; rec.ly=relRot.y; rec.lz=relRot.z;
+        ZoneMap* home=ou->zoneMgr?ou->zoneMgr->getZoneMapFromBuildingHandle(cb->getHandle()):NULL;
+        rec.homeX=home?home->coordinates.x:-1; rec.homeZ=home?home->coordinates.y:-1;
+        return DeckSave::BuildingRecordValid(rec);
     }
 
     DeckSave::Snapshot CaptureDeckSave()
@@ -9001,6 +9820,7 @@ namespace
         s.platform=SaveIdentity(g_target); s.instanceID=instance->uid; s.templateID=TemplateID(b); s.position=PositionOf(b);
         const Ogre::Quaternion q=b->getOrientation(); s.w=q.w; s.x=q.x; s.y=q.y; s.z=q.z;
         const std::vector<hand> candidates=LoadedPlayerCharacters();
+        size_t reconciled=0,unresolved=0;
         for(size_t i=0;i<candidates.size() && s.people.size()<8192;++i)
         {
             Character* c=candidates[i].getCharacter(); CharMovement* m=c?c->getMovement():NULL;
@@ -9036,9 +9856,36 @@ namespace
                 nav.accepted=DeckCharacterSupported(c,b) && SupportedPassengerFace(privateMember,b,m,position,hit,nav.key);
                 if(nav.accepted) nav.nearest=Ogre::Vector3(static_cast<float>(hit.x),static_cast<float>(hit.y),static_cast<float>(hit.z));
             }
-            if(!nav.accepted) continue;
+            Vector foot(position.x,position.y,position.z);
+            // A private navigation mesh can intentionally be absent from the
+            // public world. Reconcile physically present workers even when
+            // the initial admission scan did not put them in the registry.
+            if(!held && (!nav.accepted || fabs(nav.nearest.y-foot.y)>2))
+            {
+                Vector verified;
+                bool ok=false;
+                if(privateDeck)
+                {
+                    NativeDeckCharacter::Guard lock(privateDeck->mutex);
+                    ok=InteriorCrewFloor(privateDeck,b,m,foot,verified);
+                }
+                else ok=InteriorCrewFloor(privateDeck,b,m,foot,verified);
+                if(ok)
+                {
+                    nav.nearest=Ogre::Vector3(static_cast<float>(verified.x),static_cast<float>(verified.y),
+                        static_cast<float>(verified.z));
+                    nav.accepted=true;++reconciled;
+                }
+            }
+            if(!nav.accepted || fabs(foot.y-position.y)>2)
+            {
+                std::ostringstream ev;ev<<"DECK_SAVE_CREW_FLOOR character="<<candidates[i].index<<':'<<candidates[i].serial
+                    <<" enrolled="<<(privateMember.get()!=NULL)<<" verified="<<nav.accepted
+                    <<" currentY="<<position.y<<" footY="<<foot.y;Record(ev.str());
+            }
+            if(!nav.accepted) { ++unresolved;continue; }
             DeckSave::Person person; person.identity=SaveIdentity(candidates[i]); person.templateID=TemplateID(c);
-            person.localPosition=Vector(position.x,position.y,position.z)-s.position; person.floor=held?hold.floor:m->getCurrentFloor();
+            person.localPosition=foot-s.position; person.floor=held?hold.floor:m->getCurrentFloor();
             s.people.push_back(person); AddSavedSeed(s,nav.nearest);
         }
         if(privateDeck)
@@ -9076,15 +9923,7 @@ namespace
                 const std::string cuid=VehicleUID(cb),ctmpl=TemplateID(cb);
                 if(cuid.empty() || ctmpl.empty()) continue;
                 DeckSave::BuildingRecord rec;
-                rec.identity=SaveIdentity(cb->getHandle());
-                rec.instanceID=cuid; rec.templateID=ctmpl;
-                const Ogre::Vector3 relPos=invHost*(cb->pos-b->pos);
-                rec.localPosition=Vector(relPos.x,relPos.y,relPos.z);
-                Ogre::Quaternion relRot=invHost*cb->getOrientation(); relRot.normalise();
-                rec.lw=relRot.w; rec.lx=relRot.x; rec.ly=relRot.y; rec.lz=relRot.z;
-                ZoneMap* home=ou->zoneMgr?ou->zoneMgr->getZoneMapFromBuildingHandle(cb->getHandle()):NULL;
-                rec.homeX=home?home->coordinates.x:-1; rec.homeZ=home?home->coordinates.y:-1;
-                if(!DeckSave::BuildingRecordValid(rec)) continue;
+                if(!CaptureChildRecord(b,cb,invHost,cuid,ctmpl,rec)) continue;
                 if(savedIndex.add(rec)) s.buildings.push_back(rec);
                 if(cb->getBuildingClass()==BCTYPE_TURRET) ReportDeckGunPose(b,cb,"save");
             }
@@ -9094,6 +9933,9 @@ namespace
         if(!DeckSave::Decode(DeckSave::Encode(s),checked)) return EmptyDeckSave("snapshot_validation_failed");
         if(!s.present) return EmptyDeckSave("no_verified_deck_reference_points");
         g_saveCaptureReason=protectedMove?"verified_hold_destinations":(privateDeck?"private_deck":"ordinary_deck");
+        std::ostringstream audit;audit<<"DECK_SAVE_CREW_AUDIT saved="<<s.people.size()
+            <<" enrolled="<<NativeDeckCharacter::registry.count()<<" reconciled="<<reconciled<<" unresolved="<<unresolved;
+        Record(audit.str());
         Record(std::string("DECK_SAVE_CAPTURE source=")+g_saveCaptureReason);
         return s;
     }
@@ -9305,7 +10147,7 @@ namespace
         if(DeckCharacterActive()) { FinishFreeFlight("before save"); liveSnapshot=CaptureDeckSave(); }
         FlushDeferredFlightPhysics(docked,"before_save");
         PauseHelmForSave();
-        StopDeckCharacter("before save; private face keys are runtime only");
+        StopDeckCharacter("before save; private face keys are runtime only",true);
         g_vehicleControl.leave();
         if(!HelmRecovering()) { g_cameraAnchor=g_cameraFollow=g_cameraAutoRear=false;g_cameraRequest=0; }
         ResetGroundSurvey();
@@ -9405,6 +10247,7 @@ namespace
 
     void ClearLoadRecovery()
     {
+        g_missingNativeCrew.clear();g_crewRoomRemaps.clear();
         if(!g_inNativeLoad) g_roomLoad.begin(false);
         ReleaseLoadProtection("world/load reset"); g_loadSeen.clear();
         g_loadRecoveryPending=g_loadRecoveryBound=g_loadRecoveryDispatched=g_loadPartialLogged=g_loadBuildingsLogged=g_loadJobsRemapped=false;
@@ -9414,6 +10257,8 @@ namespace
         g_deckDiag.clear();g_diagBackupFolder.clear();g_diagLastRenderedText.clear();
         g_trackedShipDeckScope.clearLoadContainers();
     }
+
+    void ReadMissingCrew(const std::wstring& folder,const DeckSave::Snapshot& snapshot);
 
     int LoadDeckWorld(SaveManager* self,const std::string& location,const std::string& name,bool importing,int flags)
     {
@@ -9543,6 +10388,12 @@ namespace
                 {
                     plan.apply(snapshot);
                     try { AuditImportedDeck(snapshot); } catch(...) { Record("DECK_IMPORT_ZONES audit_unavailable=1"); }
+                }
+                if(!importing && !resetPositions && !prefetchedMetadata.empty() &&
+                   g_deckSourceMetadata==prefetchedMetadata)
+                {
+                    try { ReadMissingCrew(sourceFolder,snapshot); }
+                    catch(...) { g_missingNativeCrew.clear();Record("DECK_LOAD_CREW_AUDIT unsupported=1"); }
                 }
                 g_roomLoad.publish(snapshot);
                 g_deckSourceFolder.swap(sourceFolder);
@@ -9696,6 +10547,49 @@ namespace
         return DeckSave::ChildPoseMatches(Vector(p.x,p.y,p.z),q.w,q.x,q.y,q.z,rec);
     }
 
+    struct GunRekey
+    {
+        TargetKey host,former,current;
+    };
+    GunRekey g_gunRekeys[SkyGunDeck::SocketCount];
+
+    void UsageNodeValidateHook(UsageNode* self);
+    extern bool g_usageNodeHooksReady;
+    void RepairMountedGunOwners(Building* host,Building* gun,const DeckSave::BuildingRecord& rec,
+                                const DeckSave::Identity& previous,const DeckSave::Identity& live)
+    {
+        if(!g_usagePoseReady || !g_usageNodeHooksReady || !host || !gun ||
+           TemplateID(host)!="100005-FloatingBaseMovementLab.mod" ||
+           gun->getMountedBuilding().getBuilding()!=host || gun->getHandle().getBuilding()!=gun ||
+           !DeckSave::Same(SaveIdentity(gun->getHandle()),live)) return;
+        const Vector& p=rec.localPosition;
+        const int slot=DeckPlacementSnap::OccupiedGunSocket(p.x,p.y,p.z);
+        if(slot<0) return;
+        const intptr_t base=reinterpret_cast<intptr_t>(GetModuleHandleW(NULL));
+        const unsigned int count=gun->usageNodes.count;
+        if(!count || count>128 || count>gun->usageNodes.maxSize ||
+           !ReadableSpan(gun->usageNodes.stuff,count*sizeof(UsageNode*))) return;
+        for(unsigned int i=0;i<count;++i)
+        {
+            UsageNode* node=gun->usageNodes[i];
+            if(!node || !ReadableSpan(node,0x1B0) || NativeDeckProbe::At<intptr_t>(node,0)!=base+0x16C4B78) continue;
+            hand& owner=NativeDeckProbe::At<hand>(node,0xD0);
+            const DeckSave::Identity old=SaveIdentity(owner);
+            if(DeckSave::Same(old,live)) continue;
+            Building* other=owner.getBuilding();
+            if(!DeckSave::RebindGunOwner(old,rec.identity,previous,live,other && other!=gun)) continue;
+            DeckChildMotion::UsageNodeState pose;
+            if(!DeckChildMotion::CaptureUsageNode(node,pose)) continue;
+            const Ogre::Vector3 offset=Ogre::Vector3(pose.position[0],pose.position[1],pose.position[2])-gun->pos;
+            if(offset.x*offset.x+offset.z*offset.z>24*24) continue;
+            owner=gun->getHandle();
+            InterlockedIncrement(&g_usageNodeCacheEpoch);
+            std::ostringstream ev;ev<<"DECK_GUN_NODE_REBOUND slot="<<slot<<" node="<<i
+                <<" old="<<old.container<<':'<<old.index<<" live="<<live.container<<':'<<live.index;
+            Record(ev.str());
+        }
+    }
+
     void RepairDeckChildUsageNodesY(Building* host,const std::vector<Building*>& children)
     {
         if(!g_usagePoseReady || !OwnVehicle(host) || !host->isPhysical()) return;
@@ -9706,19 +10600,28 @@ namespace
             Building* cb=children[ci];
             if(!cb || cb->isDestroyed() || cb->pos.y<VehicleDeckMinY(host)) continue;
             ++auditBuildings;
-            if(cb->getBuildingClass()==BCTYPE_TURRET) ReportDeckGunPose(host,cb,"bind");
+            int socket=-1;
+            if(cb->getBuildingClass()==BCTYPE_TURRET)
+            {
+                ReportDeckGunPose(host,cb,"bind");
+                const Ogre::Vector3 p=host->getOrientation().Inverse()*(cb->pos-host->pos);
+                if(cb->getMountedBuilding().getBuilding()==host && TemplateID(host)=="100005-FloatingBaseMovementLab.mod")
+                    socket=DeckPlacementSnap::OccupiedGunSocket(p.x,p.y,p.z);
+            }
             if(cb->usageNodes.count==0) { ++zeroNodes; continue; }
             if(cb->usageNodes.count>128 || cb->usageNodes.count>cb->usageNodes.maxSize ||
                 !ReadableSpan(cb->usageNodes.stuff,cb->usageNodes.count*sizeof(UsageNode*)))
                 continue;
             totalNodes+=cb->usageNodes.count;
             const TargetKey cbKey(cb->getHandle());
+            unsigned int owned=0,valid=0,checked=0;
             for(unsigned int ui=0;ui<cb->usageNodes.count;++ui)
             {
                 UsageNode* u=cb->usageNodes[ui];
                 if(!u || !ReadableSpan(u,0x1B0)) continue;
                 if(NativeDeckProbe::At<intptr_t>(u,0)!=nativeBase+0x16C4B78) continue;
                 if(!(TargetKey(NativeDeckProbe::At<hand>(u,0xD0))==cbKey)) continue;
+                ++owned;
                 float pos[3],obb[3];
                 std::memcpy(pos,reinterpret_cast<const char*>(u)+0x48,12);
                 std::memcpy(obb,reinterpret_cast<const char*>(u)+0x174,12);
@@ -9739,6 +10642,25 @@ namespace
                       <<" oldY="<<oldY<<" newY="<<pos[1]<<" buildingY="<<cb->pos.y;
                     Record(ev.str());
                 }
+                if(socket>=0)
+                {
+                    // Only re-run native validation of an existing invalid station.
+                    // The normal validation hook still rejects unrelated obstacles.
+                    if(!NativeDeckProbe::At<unsigned char>(u,0x170) && g_usageNodeHooksReady &&
+                       cb->isPhysical() && ou && ou->physics && ou->physics->queuesAreClearMT() &&
+                       fabs(pos[1]-cb->pos.y)<12 && fabs(pos[0]-cb->pos.x)<24 && fabs(pos[2]-cb->pos.z)<24)
+                    {
+                        UsageNodeValidateHook(u);++checked;
+                        InterlockedIncrement(&g_usageNodeCacheEpoch);
+                    }
+                    if(NativeDeckProbe::At<unsigned char>(u,0x170)) ++valid;
+                }
+            }
+            if(socket>=0)
+            {
+                std::ostringstream ev;ev<<"DECK_GUN_ACCESS slot="<<socket<<" building="<<cbKey.values[3]<<':'<<cbKey.values[4]
+                    <<" nodes="<<cb->usageNodes.count<<" owned="<<owned<<" valid="<<valid<<" rechecked="<<checked;
+                Record(ev.str());
             }
         }
         static TargetKey s_lastAuditHost;
@@ -9808,6 +10730,19 @@ namespace
               <<" physical="<<c->isPhysical()<<" poseAndIdentity="<<SavedChildMatches(c,host,inv,child);
             Record(ev.str());
             return false;
+        }
+        if(isTurret)
+        {
+            const Vector& p=child.localPosition;
+            const int slot=DeckPlacementSnap::OccupiedGunSocket(p.x,p.y,p.z);
+            if(slot>=0 && !DeckSave::Same(liveChild,after))
+            {
+                GunRekey& change=g_gunRekeys[slot];
+                change.host=TargetKey(host->getHandle());
+                change.former=TargetKey(SavedHandle(liveChild));
+                change.current=TargetKey(c->getHandle());
+            }
+            RepairMountedGunOwners(host,c,child,liveChild,after);
         }
         c->heightAboveGround=mountedOffset;
         EnsureDeckChildPowerRegistration(host,c);
@@ -10065,6 +11000,8 @@ namespace
         ClearDeckBuildingBadNodes(host,true);
     }
 
+#include "DeckCrewRecoveryRuntime.inc"
+
     void RefreshLoadProtection(Building* b)
     {
         // The caller has verified the persistent platform, ownership, template
@@ -10241,6 +11178,7 @@ namespace
                     const hand savedPlatform=SavedHandle(g_loadSnapshot.platform);
                     if(!(TargetKey(savedPlatform)==TargetKey(b->getHandle())))
                         remappedBuildings[TargetKey(savedPlatform)]=b->getHandle();
+                    if(!g_missingNativeCrew.empty()) g_crewRoomRemaps=remappedBuildings;
                     RemapSavedDeckCharacterJobs(b,remappedBuildings);
                 }
                 std::ostringstream bev;
@@ -10278,7 +11216,9 @@ namespace
             if(ou->isPaused() || !quiet || !b->isPhysical()) { g_loadRecoveryQuiet=0; return; }
             if(!g_loadRecoveryDispatched)
             {
-                if(g_loadRecoveryTime<1 || !RequestDeckZoneGeneration()) return;
+                const bool boundShip=!boundNow && OwnVehicle(b) && g_loadBuildingsLogged &&
+                    g_loadJobsRemapped && !g_loadMissingBuildingsCount;
+                if(g_loadRecoveryTime<(boundShip?.25f:1.0f) || !RequestDeckZoneGeneration()) return;
                 g_loadRecoveryDispatched=true; g_loadRecoveryQuiet=0;
                 Record("DECK_LOAD_NAV_REQUESTED: native full-zone rebuild queued with saved elevated references."); return;
             }
@@ -10322,7 +11262,18 @@ namespace
             // The saved member may have been snapped onto a lower surface. Do
             // not reclaim a member who has since travelled far away or above it.
             if(!DeckSave::Recoverable(p.source,p.destination))
-            { ++skipped; continue; }
+            {
+                // A raised idle pose can also be present at the first load
+                // check. Wait until the public room has been rebuilt and
+                // require the original floor before admitting this exception.
+                Vector foot,nav;
+                if(timedOut || !PassengerTransfer::RaisedAtTransfer(p.destination,p.source) ||
+                   !InteriorCrewFloor(DeckContext(),b,c->getMovement(),foot,nav) ||
+                   !DeckCharacterPolicy::OnSurface(foot,p.destination))
+                { ++skipped; continue; }
+                p.destination=foot;
+                Record("DECK_LOAD_CREW_RAISED verified=1");
+            }
             const Ogre::Vector3 dest(static_cast<float>(p.destination.x),static_cast<float>(p.destination.y),static_cast<float>(p.destination.z));
             if(!ProbeNavigation(dest).accepted)
             {
@@ -10336,6 +11287,12 @@ namespace
             passengers.push_back(p);
         }
         if(!timedOut && unloaded && g_loadRecoveryTime<8.0f) return;
+        if(!timedOut && !g_missingNativeCrew.empty())
+        {
+            try { RecoverMissingCrew(b,passengers); }
+            catch(...) { Record("DECK_LOAD_CREW_REJECT reason=unavailable"); }
+        }
+        g_missingNativeCrew.clear();g_crewRoomRemaps.clear();
         g_passengers.swap(passengers);
         TransferPassengers(timedOut); // Exactly once, after navigation is verified (or timeout fallback).
         InspectDeckCoverage(b);
@@ -11132,7 +12089,7 @@ namespace
                     s_pendingSince=now;
                     return;
                 }
-                if(static_cast<DWORD>(now-s_pendingSince)<1500UL) return;
+                if(static_cast<DWORD>(now-s_pendingSince)<1000UL) return;
                 if(TriggerGlobalDeckNavRebake(host,currentNavFp)) s_pendingFp=0;
             }
             else s_pendingFp=0;
@@ -11161,7 +12118,7 @@ namespace
                 s_pendingSince=now;
                 return;
             }
-            if(static_cast<DWORD>(now-s_pendingSince)<1500UL) return;
+            if(static_cast<DWORD>(now-s_pendingSince)<1000UL) return;
             if(StartIndependentDeckRequest(true,true,true)) s_pendingFp=0;
         }
         else s_pendingFp=0;
@@ -11185,7 +12142,7 @@ namespace
             if (g_driveWindow) g_driveWindow->setVisible(showHud && g_driveVisible);
             if(g_fleetWindow) g_fleetWindow->setVisible(false);
             if(g_driveLauncher) g_driveLauncher->setVisible(false);
-            if (!worldLive) { ClearPublicNavIsolation();g_flightCamera.reset();ClearLandingAnchors();CancelGangway(false);ResetStation();ClearLooseItemWatch();g_shipCommandMode=false;g_hudSpeedMenuVisible=false;if(g_hudSpeedMenu) g_hudSpeedMenu->setVisible(false);g_hudAltMenuVisible=false;if(g_hudAltMenu) g_hudAltMenu->setVisible(false);g_diagStatusVisible=false;g_deckDiag.clear();g_diagBackupFolder.clear();g_diagLastRenderedText.clear();if(g_diagStatusWindow) g_diagStatusWindow->setVisible(false);ResetTerrainFollowRuntime(true);if(g_fleetWindow) g_fleetWindow->setVisible(false);HideVehicleMarkers();ClearVehicleVisuals();ClearHelmSession();g_cameraFollowOffset=Vector();if(g_groundWindow) g_groundWindow->setVisible(false);return; }
+            if (!worldLive) { g_savedRejoins.clear();g_reviewCrewHandoff=false;g_origin.reset();ClearPublicNavIsolation();g_flightCamera.reset();ClearLandingAnchors();CancelGangway(false);ResetStation();ClearLooseItemWatch();g_shipCommandMode=false;g_hudSpeedMenuVisible=false;if(g_hudSpeedMenu) g_hudSpeedMenu->setVisible(false);g_hudAltMenuVisible=false;if(g_hudAltMenu) g_hudAltMenu->setVisible(false);g_diagStatusVisible=false;g_deckDiag.clear();g_diagBackupFolder.clear();g_diagLastRenderedText.clear();if(g_diagStatusWindow) g_diagStatusWindow->setVisible(false);ResetTerrainFollowRuntime(true);if(g_fleetWindow) g_fleetWindow->setVisible(false);HideVehicleMarkers();ClearVehicleVisuals();ClearHelmSession();g_cameraFollowOffset=Vector();if(g_groundWindow) g_groundWindow->setVisible(false);return; }
             if (!inGame) { if(g_fleetWindow) g_fleetWindow->setVisible(false);if(g_groundWindow) g_groundWindow->setVisible(false);if(g_diagStatusWindow) g_diagStatusWindow->setVisible(false);return; }
             UpdateHelm(elapsed);
             UpdateIndependentDeck();
@@ -11198,7 +12155,13 @@ namespace
             UpdateAltitude();
             UpdateGangway(elapsed);
             UpdateTerrainFollow(elapsed);
+            if(!ou->isPaused()) CheckRouteIslands();
             UpdateFreeFlight(elapsed);
+            if(!ou->isPaused() && InterlockedExchange(&NativeDeckCharacter::pendingFooting,0))
+            {
+                const DeckMembers waiting=NativeDeckCharacter::registry.all();
+                for(size_t wi=0;wi<waiting.size();++wi) CheckDeckRouteStart(*waiting[wi]);
+            }
             UpdateShipAirShadowOnly(g_target.getBuilding());
             TryRunPublicNavPurge(g_target.getBuilding());
             ApplyFlightCameraChange();
@@ -11359,7 +12322,7 @@ namespace
         g_window = gui->createWidget<MyGUI::Window>("Kenshi_WindowCX",
             view.width - width - 20, 20, width, height, MyGUI::Align::Default,
             "Window", "FloatingBaseMovementLabWindow");
-        g_window->setCaption(MyGUI::UString(L"悬浮基地 · 移动控制 0.0.46.204"));
+        g_window->setCaption(MyGUI::UString(L"悬浮基地 · 移动控制 0.0.46.224"));
         g_window->setMinSize(width, height);
         g_window->setMaxSize(width, height);
         MyGUI::Widget* client = g_window->getClientWidget();
@@ -11406,7 +12369,7 @@ namespace
         const int auditHeight=view.height>700?600:view.height-40;
         g_auditWindow=gui->createWidget<MyGUI::Window>("Kenshi_WindowCX",20,20,auditWidth,auditHeight,
             MyGUI::Align::Default,"Window","FloatingBasePassengerAuditWindow");
-        g_auditWindow->setCaption(MyGUI::UString(L"乘员检查 · 0.0.46.204"));
+        g_auditWindow->setCaption(MyGUI::UString(L"乘员检查 · 0.0.46.224"));
         g_auditWindow->setMinSize(auditWidth,auditHeight); g_auditWindow->setMaxSize(auditWidth,auditHeight);
         MyGUI::Widget* auditClient=g_auditWindow->getClientWidget();
         MyGUI::EditBox* auditBody=auditClient->createWidgetReal<MyGUI::EditBox>("Kenshi_WordWrapEmpty",
@@ -11479,6 +12442,7 @@ namespace
         ClearTarget();
         g_resetNotice = true;
         g_resetOriginal(self);
+        g_shipInteriors.clear();
     }
 
     template<typename T>
@@ -11565,6 +12529,7 @@ namespace
     void InstallIndependentDeckHook()
     {
         if(!g_seedHooksReady || !g_geometryHooksReady) return;
+        InstallInteriorOwnership();
         const intptr_t worker=ResolveGameMethod(&NavMeshGenerator::updateBT,"independent deck worker boundary");
         // Check the entire direct generation function before relying on it
         // returning an owned mesh without setup/stitch/world insertion.
@@ -11852,6 +12817,7 @@ namespace
         }
     };
     static __declspec(thread) int g_mouseScanDepth = 0;
+    static __declspec(thread) bool g_seenPlayerScan=false;
     struct MouseScanScope
     {
         MouseScanScope() { ++g_mouseScanDepth; }
@@ -11865,6 +12831,7 @@ namespace
     void __fastcall MouseScanHook(PlayerInterface* self)
     {
         MouseScanScope scope;
+        g_seenPlayerScan=true;
         g_mouseScanOriginal(self);
     }
 
@@ -11977,23 +12944,30 @@ namespace
         return cb;
     }
 
+#include "DeckGunPickRuntime.inc"
+
     void __fastcall MouseTraceAllHook(NativeLektorPhysHit* result, unsigned int group)
     {
         g_mouseTraceAllOriginal(result,group);
-        if(!result || !g_physHitPushBack || !OnFlightPickThread() ||
-           !TraceDeferredFacilities(UtilityT::getMouseRay(),group,FLT_MAX,result)) return;
+        if(!result || !g_physHitPushBack || (!OnFlightPickThread() &&
+           (!g_seenPlayerScan || !(group & (1U<<9)) || !InGame() || !DeckCharacterActive()))) return;
+        const Ogre::Ray ray=UtilityT::getMouseRay();
         const unsigned int count=result->count;
-        for(size_t i=0;i<g_deferredFlight.results.size();++i)
+        if(OnFlightPickThread() && TraceDeferredFacilities(ray,group,FLT_MAX,result))
         {
-            const DeferredFlightPhysicsState::PickResult& r=g_deferredFlight.results[i];
-            const DeferredFlightPhysicsState::PickEntry& pe=g_deferredFlight.pickEntries[r.entry];
-            if(!ResolveLiveDeferredPickBuilding(pe)) continue;
-            NativePhysHitItem item;
-            item.object=pe.hitHandle;
-            item.group = pe.hitGroup;
-            item.distance=static_cast<float>(r.distance);
-            g_physHitPushBack(result,&item);
+            for(size_t i=0;i<g_deferredFlight.results.size();++i)
+            {
+                const DeferredFlightPhysicsState::PickResult& r=g_deferredFlight.results[i];
+                const DeferredFlightPhysicsState::PickEntry& pe=g_deferredFlight.pickEntries[r.entry];
+                if(!ResolveLiveDeferredPickBuilding(pe)) continue;
+                NativePhysHitItem item;
+                item.object=pe.hitHandle;
+                item.group = pe.hitGroup;
+                item.distance=static_cast<float>(r.distance);
+                g_physHitPushBack(result,&item);
+            }
         }
+        if(g_seenPlayerScan) AddGunMouseHit(result,ray,group);
         if(result->count>count && result->stuff && result->count>1)
             std::sort(result->stuff,result->stuff+result->count,NativePhysHitCloser());
     }
@@ -12001,27 +12975,30 @@ namespace
     void __fastcall RayTraceHook(physHit* hit,const Ogre::Ray* ray,unsigned int group)
     {
         g_rayTraceOriginal(hit,ray,group);
-        if(g_mouseScanDepth<=0 || !hit || !ray || !OnFlightPickThread()) return;
+        if(g_mouseScanDepth<=0 || !hit || !ray) return;
         double best=hit->hit?double(hit->distance):FLT_MAX;
-        if(!TraceDeferredFacilities(*ray,group,best)) return;
-        for(size_t i=0;i<g_deferredFlight.results.size();++i)
+        if(OnFlightPickThread() && TraceDeferredFacilities(*ray,group,best))
         {
-            const DeferredFlightPhysicsState::PickResult& r=g_deferredFlight.results[i];
-            if(r.distance>=best) continue;
-            const DeferredFlightPhysicsState::PickEntry& pe=g_deferredFlight.pickEntries[r.entry];
-            Building* cb=ResolveLiveDeferredPickBuilding(pe);
-            if(!cb) continue;
-            best=r.distance;
-            hit->hit=true;
-            hit->_traceWasAborted=false;
-            hit->distance=static_cast<float>(best);
-            hit->position=ray->getOrigin()+ray->getDirection().normalisedCopy()*hit->distance;
-            hit->normal=Ogre::Vector3(float(r.normal.x),float(r.normal.y),float(r.normal.z));
-            hit->hitObject=pe.hitHandle;
-            hit->_group=static_cast<unsigned short>(pe.hitGroup);
-            hit->_hitObjectUnsafePtr=cb;
-            hit->shape=NULL;
+            for(size_t i=0;i<g_deferredFlight.results.size();++i)
+            {
+                const DeferredFlightPhysicsState::PickResult& r=g_deferredFlight.results[i];
+                if(r.distance>=best) continue;
+                const DeferredFlightPhysicsState::PickEntry& pe=g_deferredFlight.pickEntries[r.entry];
+                Building* cb=ResolveLiveDeferredPickBuilding(pe);
+                if(!cb) continue;
+                best=r.distance;
+                hit->hit=true;
+                hit->_traceWasAborted=false;
+                hit->distance=static_cast<float>(best);
+                hit->position=ray->getOrigin()+ray->getDirection().normalisedCopy()*hit->distance;
+                hit->normal=Ogre::Vector3(float(r.normal.x),float(r.normal.y),float(r.normal.z));
+                hit->hitObject=pe.hitHandle;
+                hit->_group=static_cast<unsigned short>(pe.hitGroup);
+                hit->_hitObjectUnsafePtr=cb;
+                hit->shape=NULL;
+            }
         }
+        if(!hit->_traceWasAborted) AddGunMouseHit(hit,*ray,group);
     }
 
     void InstallVirtualPickHooks()
@@ -12202,7 +13179,7 @@ __declspec(dllexport) void startPlugin()
     RotateLogIfLarge();
     NativePlatformMotion::ReadableCallback()=DeckCaptureSpan;
     NativeDeckCharacter::releaseMotionScratch=ReleaseDeckMotionScratch;
-    Record("FloatingBaseMovementLab 0.0.46.204 loaded; shared multiplayer deck navigation, unlimited automatic membership and empty deck; XYZ live translation with atomic group rollback and native locomotion; native preflight required.");
+    Record("FloatingBaseMovementLab 0.0.46.224 loaded; shared multiplayer deck navigation, unlimited automatic membership and empty deck; XYZ live translation with atomic group rollback and native locomotion; native preflight required.");
     const intptr_t titleAddress = ResolveGameMethod(&TitleScreen::_CONSTRUCTOR, "TitleScreen constructor");
     const intptr_t resetAddress = ResolveGameMethod(&PlayerInterface::clearAndReset, "PlayerInterface reset");
     const intptr_t createAddress = ResolveGameMethod(&Building::_NV_createPhysical, "Building createPhysical");

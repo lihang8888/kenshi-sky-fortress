@@ -71,10 +71,151 @@ static double TimedDeck(double speed,double multiplier,int fps,bool turning)
     clock.begin(1,5,true);Check(!clock.takeFlight(speed,0,radius,true),"paused batch");
     return steady;
 }
+static void TestRegionWait()
+{
+    using namespace DeckCruise;
+    Vector p(114357,1049.86,-6766.94),goal(109801,1106.57,-2663.36),probe(114018,1049.86,-6281);
+    Controller ship;
+    Check(ship.start(DeckDrive::DESTINATION,p,Vector(),goal,75,0,true),"216 route");
+    for(int i=0;i<600;++i) Tick(ship,p);
+    const Vector original=ship.goal();
+    const double distance=ship.travelled();
+    Check(distance>1 && ship.horizontalSpeed()>0,"approaching region");
+    Check(!ship.waitForRegion(OutsideMap,probe,920) && !ship.waitForRegion(InvalidBounds,probe,920) &&
+        !ship.waitForRegion(RequestLimit,probe,920) && !ship.waitForRegion(StreamUnavailable,probe,920) &&
+        !ship.waitForRegion(RegionReady,probe,920) && !ship.waitForRegion(GridPending,probe,0),"invalid waits");
+    Check(ship.waitForRegion(ZonePending,probe,920) && ship.active() && ship.actualSpeed()==0 &&
+        !ship.braking() && ship.waitingForRegion(),"preserve active command, hold at rest");
+    DeckYaw::Controller yaw;
+    Vector next=p;double angle=0;unsigned int slices=0;
+    for(int i=0;i<60;++i)
+    {
+        Check(!ship.releaseRegion(i%2?GridPending:GroundPending) && !ship.tick(.01,false,next) &&
+            !Integrate(ship,yaw,.05,p,Vector(0,0,1),true,920,next,angle,slices),"pending advance");
+        Check(!Distance(p,next) && ship.travelled()==distance && !Distance(ship.goal(),original) &&
+            !Distance(ship.corridor(),probe) && ship.corridorRadius()==920,"region or goal drift");
+    }
+    Controller cancelled=ship;
+    cancelled.brake();
+    Check(!cancelled.waitingForRegion() && !cancelled.releaseRegion(RegionReady),"brake forgot wait");
+    cancelled=ship;cancelled.stop();
+    Check(!cancelled.active() && !cancelled.releaseRegion(RegionReady),"stop must cancel");
+    cancelled=ship;cancelled.manualVelocity(p,Vector(0,0,10));
+    Check(cancelled.continuous() && !cancelled.waitForRegion(ZonePending,probe,920) &&
+        !cancelled.releaseRegion(RegionReady),"manual takeover");
+    cancelled=ship;
+    Check(cancelled.start(DeckDrive::DESTINATION,p,Vector(),p+Vector(500,0,0),75,0,true) &&
+        !cancelled.releaseRegion(RegionReady) && Distance(original,cancelled.goal())>1,"new route wins");
+    Check(ship.releaseRegion(RegionReady) && !ship.releaseRegion(RegionReady) &&
+        Integrate(ship,yaw,.05,p,Vector(0,0,1),true,920,next,angle,slices) &&
+        ship.travelled()>distance && ship.horizontalSpeed()<1 && !Distance(ship.goal(),original),
+        "resume once from rest, original goal");
+    std::puts("PASS 217 waypoint wait, full region, no drift, cancel, retarget and restart");
+}
+
+static void TestLargeHullLift()
+{
+    using namespace DeckCruise;
+    // 220: raising deck AGL to 900 from root 2606, interrupted near 3157.
+    const double radii[]={920,1250,1300,1350,1400,1600,2400};
+    for(int i=0;i<7;++i) for(int descending=0;descending<2;++descending)
+    {
+        const double r=radii[i];
+        const double target=descending?2606:3256;
+        Vector p(109994,descending?3256:2606,95021.578125);
+        Controller ship;DeckYaw::Controller helm;Clock clock;
+        Check(ship.setAltitude(p,target,FAST_ALTITUDE_SPEED,true,false,true),"large hull lift setup");
+        bool crossed=false;
+        for(int k=0;k<300 && ship.active();++k)
+        {
+            clock.begin(.05,5,false);
+            while(ship.active())
+            {
+                const double dt=clock.takeFlight(0,0,r,false,(std::max)(LIFT_SPEED,fabs(ship.verticalSpeed())));
+                if(!dt) break;
+                Vector n;double a;unsigned int slices;
+                Check(Integrate(ship,helm,float(dt),p,Vector(0,0,1),false,r,n,a,slices),"large hull interval");
+                Check(slices<=64 && slices && !a && n.x==p.x && n.z==p.z &&
+                    fabs(n.y-p.y)<=16 && fabs(n.y-target)<=fabs(p.y-target),"pure vertical sweep");
+                if((n.y-3156.95)*(p.y-3156.95)<=0) crossed=true;
+                p=Vector(float(n.x),float(n.y),float(n.z));ship.reconcile(p);
+            }
+        }
+        Check(crossed && !ship.active() && p.y==target,"preset did not reach target");
+    }
+    Controller ship;DeckYaw::Controller helm;
+    Vector p(109994,3156.95,95021.6),n;double a;unsigned int slices;
+    Check(ship.setAltitude(p,3256,48,true,false,true),"turning lift");
+    helm.steer(1);
+    Check(Integrate(ship,helm,.05,p,Vector(0,0,1),false,1400,n,a,slices) &&
+        a>0 && slices>10 && Distance(n,p)+1400*fabs(a)<=16,"turning lift still swept");
+    std::puts("PASS 221 pure lift: 14 large-hull climbs and descents, 5x, heading and sweep guards");
+}
+
+static void TestBowSweep()
+{
+    using namespace DeckCruise;
+    Clock clock;
+    BowSweep& bow=clock.bow;
+    bow.rolledBack(7,712,6,3962890752U,479);
+    bow.rolledBack(7,712,6,3962890752U,479);
+    bow.rolledBack(7,741,6,3962890752U,479);
+    bow.rolledBack(7,742,6,77,479);
+    bow.rolledBack(7,743,6,77,480);
+    Check(bow.span(7)==14.5,"duplicate, sporadic, different member or face");
+    bow.rolledBack(7,744,6,77,480);
+    Check(bow.span(7)==2 && bow.span(8)==14.5,"local to voyage");
+    clock.begin(.05,5,false);
+    const double limit=clock.takeFlight(75,0,1400,true,12,0,7);
+    Check(limit>0 && limit<=2./75 && clock.takeFlight(75,0,1400,true,12,2,7)<limit &&
+          clock.takeFlight(75,0,1400,true,12,0,7)==limit,"reserve remainder, preserve tighter retry");
+    bow.committed(7,744);
+    for(unsigned int i=745;i<756;++i) bow.committed(7,i);
+    Check(bow.span(7)==2,"no early expansion");
+    bow.committed(7,756);
+    Check(bow.span(7)==3,"probe larger span");
+    bow.rolledBack(7,757,6,77,480);
+    Check(bow.span(7)==1.5,"second contraction");
+    for(unsigned int i=758;i<860;++i) bow.committed(7,i);
+    Check(bow.span(7)==14.5,"normal sweep restored");
+    bow.rolledBack(7,860,6,77,480);
+    bow.rolledBack(7,861,6,77,480);
+    clock.reset();
+    Check(bow.span(7)==14.5,"stop clears limit");
+    // Controlled model: a long sweep misses and its 2-unit retry succeeds.
+    // Verify that recurring misses stop forcing a rollback on every shift.
+    unsigned int misses=0;
+    for(unsigned int shift=3289;shift<5389;++shift)
+    {
+        if(bow.span(8)>2) { ++misses;bow.rolledBack(8,shift,6,3962890752U,479); }
+        bow.committed(8,shift);
+    }
+    Check(misses>0 && misses<210,"persistent ray misses");
+    std::printf("PASS 221 bow sweep: %u synthetic misses / 2100 shifts, bounded recovery and reset\n",misses);
+}
+
 int main()
 {
     try
     {
+        TestLargeHullLift();
+        TestBowSweep();
+        TestRegionWait();
+        {
+            // 218, shift 144. Do not replay the full turn after a miss.
+            DeckCruise::Clock a,b,c;
+            a.begin(.05,5,false);b.begin(.05,5,false);c.begin(.05,5,false);
+            const double full=a.takeFlight(75,.04,920,true,12);
+            const double first=b.takeFlight(75,.04,920,true,12,1);
+            const double last=c.takeFlight(75,.04,920,true,12,2);
+            Check(last>0 && first<=full*.14 && last<=first*.251 &&
+                  (75+.04*920+12)*last<.51,"turn retry did not shrink");
+            Check(fabs(c.takeFlight(75,.04,920,true,12)-full)<1e-9 &&
+                !c.limited(),"only retry step should shrink");
+            c.begin(.05,5,true);
+            Check(!c.takeFlight(75,.04,920,true,12,2),"retry while paused");
+            std::puts("PASS 219 support retry: shorter sweep, retained clock and pause");
+        }
         const int fps[]={20,30,60};const double tiers[]={20,40,75};
         for(int f=0;f<3;++f) for(int s=0;s<3;++s) for(int m=1;m<=5;m+=2)
         {

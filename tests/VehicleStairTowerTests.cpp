@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "VehicleStairTower.h"
+#include "DeckInteriorOwnership.h"
 #include <cstdio>
 #include <stdexcept>
 
@@ -27,11 +28,88 @@ struct StairGround
     }
 };
 
+struct Links { unsigned count,maxSize;int** stuff; };
+static void InteriorTest()
+{
+    using namespace DeckInteriorOwnership;
+    int shop=1,station=2,other=3;
+    int* a[]={&other,&shop,&station};
+    int* b[]={&shop,&other,&station,&shop};
+    Links origin={3,3,a},away={4,4,b};
+    Location home(51,8),landing(44,6),kept;
+    std::vector<Sector<Links> > sectors;
+    sectors.push_back(Sector<Links>(landing,&away));
+    sectors.push_back(Sector<Links>(home,&origin));
+    const Registration ship(home,landing);
+    Check(!reconcile(sectors,Registration(Location(5,5),Location(6,6)),&shop,kept),"unrelated locations");
+    origin.maxSize=1;
+    Check(!reconcile(sectors,ship,&shop,kept) && away.count==4,"malformed list");
+    origin.maxSize=3;
+    Check(reconcile(sectors,ship,&shop,kept)==2 && kept.matches(home),"home is sole owner");
+    Check(reconcile(sectors,ship,&station,kept)==1 && away.count==1 && b[0]==&other && origin.count==3,
+          "retain unrelated interiors in order");
+    Check(!reconcile(sectors,ship,&shop,kept),"already unique");
+    b[1]=&shop;away.count=2;
+    Check(reconcile(sectors,Registration(Location(1,1),landing),&shop,kept)==1 &&
+          kept.matches(landing) && origin.count==2 && a[1]==&station,"missing home owner");
+    std::puts("PASS interior lifetime: home 51,8 to 44,6, duplicate ownership, no home, invalid and unrelated lists");
+}
+static void StairFootTest()
+{
+    using namespace VehicleStairTower;
+    for(int i=0;i<360;++i)
+    {
+        const double yaw=i*3.141592653589793/180;
+        const Vector axis(sin(yaw),0,cos(yaw));
+        const Vector root(59649.1,631.915,-117161);
+        Plan path;
+        Check(BuildDrawbridge(root,axis,448.027,2,false,path),"209 long stair");
+        const Vector mid=path.hingeWorld+axis*(.5*path.drop/STAIR_SLOPE_TAN)-Vector(0,.5*path.drop,0);
+        Check(OnWalkSurface(path,mid) && OnWalkSurface(path,mid+path.uAxis*18) &&
+            OnWalkSurface(path,mid+Vector(0,8,0)) && OnWalkSurface(path,path.hingeWorld),"actual slope and edges");
+        Check(!OnWalkSurface(path,mid+path.uAxis*35) &&
+            !OnWalkSurface(path,mid-Vector(0,180,0)) && !OnWalkSurface(path,mid+Vector(0,160,0)) &&
+            !OnWalkSurface(path,path.groundExit-axis*16),"clear side, air and terrain");
+        Check(BuildDrawbridge(root,axis,300,2,false,path,70,root.y-50,true,true),"inward ramp");
+        Check(OnWalkSurface(path,path.slabs[1].center) && OnWalkSurface(path,path.deckEntry),"connector and apron");
+    }
+    std::puts("PASS stair occupancy: 360 headings, long slope, underpass, buried end and inward connector");
+}
 int main()
 {
     try
     {
         using namespace VehicleStairTower;
+        InteriorTest();StairFootTest();
+        InteriorQueue jobs;
+        Check(!jobs.ready(true,true,false,true,false,1,.02f) &&
+              !jobs.ready(false,true,false,false,false,.2f,.02f),"wait for area job");
+        Check(jobs.ready(false,true,false,true,false,.65f,.02f),"area job complete");
+        jobs.posted();
+        Check(!jobs.ready(false,true,false,true,false,.06f,.06f) &&
+              !jobs.ready(true,true,false,true,false,.1f,.05f),"idle flicker");
+        for(int i=0;i<2;++i) Check(!jobs.ready(false,true,false,true,false,.25f,.05f),"idle frames");
+        Check(jobs.ready(false,true,false,true,false,.3f,.05f),"interior batch drained");
+        jobs.posted();
+        for(int i=0;i<10;++i)
+            Check(!jobs.ready(false,true,false,false,true,i*.08f,.08f),"unobserved final job");
+        Check(!jobs.ready(false,false,false,true,true,2,.1f) &&
+              !jobs.ready(false,true,true,true,true,3,.1f),"physics busy or paused");
+        for(int i=0;i<3;++i)
+            Check(jobs.ready(false,true,false,false,true,1,.06f)==(i==2),"quiet final fallback");
+        InteriorQueue timing;
+        int pending=12;
+        double t=0,step=0;
+        for(int i=0;i<600;++i)
+        {
+            t+=.01;step+=.01;
+            if(!timing.ready(t<.67,true,false,!timing.batches,pending==0,float(step),.01f)) continue;
+            if(!pending) break;
+            pending-=InteriorQueue::BATCH_SIZE;
+            timing.posted();step=0;
+        }
+        Check(!pending && timing.batches==3 && t>=2.2 && t<2.65,"12 interior job simulation");
+        std::printf("PASS stair queue: 12 requests, %u batches, synthetic no-busy delay %.2fs\n",timing.batches,t);
         Plan plan;
 
         // 1. Flat ground (root = 103, deck = 119)

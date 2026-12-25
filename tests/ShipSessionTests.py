@@ -18,10 +18,24 @@ assert test['picks']['convexPicks']==3 and test['picks']['localMisses']==1 and b
 assert test['local']['supportDirect']==74 and test['picks']['directNormals']==4
 assert report(lines+['T7 DECK_LOCAL_COST supportRecovered=5'])['reviewCount']==1
 assert base['local']['supportRecovered'] is None
+carry=report(lines+['T7 DECK_LOCAL_COST supportMatched=42 supportConflict=2 supportAcquire=9',
+                    'T8 DECK_LOCAL_COST supportMatched=9 supportConflict=0 supportAcquire=3'])['local']
+assert (carry['supportMatched'],carry['supportConflict'],carry['supportAcquire'])==(51,2,12)
 assert test['picks']['replayRays']==7 and base['picks']['replayRays'] is None
 assert test['picks']['restoredActors']==64 and base['picks']['notRestored'] is None
 partial=report(lines+['T8 DECK_FLIGHT_DEFERRAL_FLUSH restoredActors=54 survivors=54 notRestored=10'])
 assert partial['picks']['survivors']==54 and partial['picks']['notRestored']==10 and partial['reviewCount']==1
+stage=report(lines+['T8 PASSENGER_REVIEW_COMPLETE fast=1 elapsed=0.57',
+    'T8 VEHICLE_STAIR_BATCH batch=1 count=4 elapsed=0.7',
+    'T9 DECK_FOOTING_PROBE character=11:9 verified=1',
+    'T9 DECK_CHARACTER_PATH accepted=0 character=11:9 suppressed=20',
+    'T9 DECK_CHARACTER_END character=11:9 rejected=21 startMiss=20 goalMiss=1 supportedStart=1 sameSpot=0',
+    'T9 DECK_CHARACTER_END character=15:9 rejected=0 startMiss=0 goalMiss=0 supportedStart=0 sameSpot=1'])
+assert stage['synchronization']['reviews'][0]['elapsed']=='0.57' and stage['synchronization']['stairBatches'][0]['count']=='4'
+assert len(stage['footingSamples'])==1 and len(stage['routeIssues'])==2
+assert stage['completedRoutes']['startMiss']==20 and stage['completedRoutes']['sameSpot']==1
+assert base['completedRoutes']['startMiss'] is None
+print('PASS synchronization stages, route totals, separate sampled footing and missing counters')
 print('PASS synthetic session split, missing samples, partial audits, alert flags, and stair handoff')
 from report_ship_journey import journey
 boot='T0 FloatingBaseMovementLab 0.0.46.92 loaded'

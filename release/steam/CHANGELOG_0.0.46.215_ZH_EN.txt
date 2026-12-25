@@ -1,0 +1,27 @@
+0.0.46.215  航行稳定性与船员工作
+
+- 减少长途航行和转向时的意外停航，尤其是船员经过船首炮位、楼梯或建筑斜坡时。
+- 加强甲板边缘、楼梯和气囊上方建筑附近的防坠保护。气囊表面本身仍不能行走。
+- 改善船员在不同楼层之间的寻路。收起舷梯后，空闲的工程师会重新检查无人施工的建造任务，减少需要手动指派的情况。
+- 收梯时更准确地判断是否有人挡路。有人站在舷梯或过渡平台上时，提示会显示其姓名。
+- 修复一处跨区域航行后读档可能崩溃的问题，加强保存时对船上建筑和室内家具的检查。
+
+更新提示
+从 0.0.46.204 升级无需重建炮台。建议先备份存档。
+
+已知问题
+保存后恢复操控仍可能需要数秒。读档后，个别队员可能仍在船上，却没有计入随船人数。启航前请核对人数。若有遗漏，请先让相关队员走到主甲板，再确认人数。
+
+0.0.46.215  Flight stability and crew jobs
+
+- Reduced unexpected stops on long flights and during turns, especially when crew members use the bow gun decks, stairs or building ramps.
+- Improved fall protection near deck edges, stairs and buildings above the gas bags. The gas bags themselves are still not walkable.
+- Improved pathfinding between floors. With the gangway raised, idle engineers now recheck unattended construction sites, reducing the need for manual orders.
+- Improved gangway obstruction checks. If someone is blocking the stairs or landing, the message now names them.
+- Fixed a crash that could occur when loading a save after crossing zones. Added checks for buildings and indoor furniture when saving.
+
+Updating
+No turret rebuild is needed when upgrading from 0.0.46.204. Back up your save before updating.
+
+Known issues
+Controls may still take several seconds to return after saving. After loading, a crew member may be on board but missing from the crew count. Check the count before takeoff. If anyone is missing, have them walk onto the main deck and check again.

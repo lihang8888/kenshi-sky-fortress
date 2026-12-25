@@ -26,6 +26,12 @@ struct Surface
             if(box.y>=30.0 && box.x>=6.0) { out=Vector(0,-14.5,0);return face(1); }
             return ~0U;
         }
+        if(multiFloor==3)
+        {
+            if(box.x!=8 || q.x<9) return ~0U;
+            if(box.y==4) { out=Vector(11,0,0);return face(2); }
+            out=Vector(10,8,0);return face(3);
+        }
         if(multiFloor==2)
         {
             if(box.x==8 && box.y==36)
@@ -254,7 +260,23 @@ int main()
         Point lowerRing;
         check(expand(s,comps,face(1),Vector(0,-24,0),lowerRing) && lowerRing.key==face(2) && fabs(lowerRing.position.y+24.0)<1e-6,
             "same-floor ring candidate beats closer overhead deck face");
+        s.multiFloor=3;
+        check(expand(s,comps,face(1),Vector(),lowerRing) && lowerRing.key==face(2) &&
+              lowerRing.position.y==0,"disconnected overhead face masks same-level ring");
         s.multiFloor=0;s.ring=false;
+        Footing& request=cache.footing;
+        request.ask(100);
+        check(!request.begin(450),"expire abandoned request");
+        request.ask(500);
+        check(request.begin(501) && !request.valid(Vector(),7,501),"no implicit support");
+        request.ask(520);
+        check(!request.begin(520) && request.begin(581),"throttle failed probe");
+        request.publish(Vector(),lowerRing,7);
+        check(request.valid(Vector(),7,582) && !request.valid(Vector(),7,706) &&
+            !request.valid(Vector(),8,583) && !request.valid(Vector(0,.1,0),7,584),"invalidate time shift motion");
+        cache.clear();
+        check(!request.valid(Vector(),7,582),"invalidate on rebuild");
+        std::puts("PASS footing lifetime and occluded same-floor goal");
         const unsigned int total=s.calls;
         const Pose last(Vector(1,2,3),0,1,4096);
         s.center=last.world(endpoint);s.key=face(3);

@@ -27,4 +27,47 @@ namespace NavigationRebuild
             }
         cells.swap(next); return true;
     }
+
+    // Only the main thread can arm or consume a cleanup. A second task in
+    // any watched zone invalidates the observation, even after confirmation.
+    struct PurgeJobs
+    {
+        unsigned int expected,seen;
+        bool invalid;
+        PurgeJobs():expected(0),seen(0),invalid(false) {}
+        void begin(size_t count)
+        {
+            expected=count && count<=16?(1U<<count)-1:0;
+            seen=0;invalid=false;
+        }
+        void finish(size_t index,bool filtered)
+        {
+            if(index>=16) { invalid=true;return; }
+            const unsigned int bit=1U<<index;
+            if(!(expected&bit) || (seen&bit) || !filtered) invalid=true;
+            seen|=bit;
+        }
+        bool complete() const { return expected && !invalid && expected==seen; }
+    };
+
+    inline bool Contains(const std::vector<Cell>& list,const Cell& cell)
+    {
+        for(size_t i=0;i<list.size();++i)
+            if(list[i].x==cell.x && list[i].z==cell.z) return true;
+        return false;
+    }
+    // Reject a partial plan if even one omitted cell lacks proof. Cells
+    // shared with the destination always remain in the rebuild.
+    inline bool CanReuse(const std::vector<Cell>& all,const std::vector<Cell>& origin,
+                         const std::vector<Cell>& destination,const PurgeJobs& proof)
+    {
+        if(!proof.complete() || origin.empty() || origin.size()>16 ||
+           proof.expected!=(1U<<origin.size())-1 || destination.empty() ||
+           destination.size()>=all.size()) return false;
+        for(size_t i=0;i<all.size();++i)
+            if(!Contains(destination,all[i]) && !Contains(origin,all[i])) return false;
+        for(size_t i=0;i<destination.size();++i)
+            if(!Contains(all,destination[i])) return false;
+        return true;
+    }
 }

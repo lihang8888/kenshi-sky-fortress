@@ -1,5 +1,7 @@
 ﻿// SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
+#include <vector>
+#include <cstddef>
 
 namespace StationarySync
 {
@@ -13,6 +15,25 @@ namespace StationarySync
         Observation() : targetValid(true), destroyed(false), created(false),
             createFailed(false), physicalReady(false), physicsQuiet(false),
             navigationBusy(false), paused(false), positionMatches(true) {}
+    };
+
+    // Coverage samples outside passenger destinations are diagnostic. Only
+    // tolerate a small, reproducible gap after the requested zones drain.
+    struct CoverageReview
+    {
+        std::vector<size_t> missing;
+        unsigned int repeats;
+        CoverageReview():repeats(0) {}
+        void reset() { missing.clear();repeats=0; }
+        bool sample(size_t total,const std::vector<size_t>& gaps,bool zonesIdle,
+                    bool allPassengers,bool hasPassengers)
+        {
+            if(!zonesIdle || !allPassengers || !hasPassengers || gaps.empty() ||
+               total<4 || gaps.size()>total/4)
+            { reset();return false; }
+            if(missing!=gaps) { missing=gaps;repeats=0; }
+            return ++repeats>=3;
+        }
     };
 
     class Flow

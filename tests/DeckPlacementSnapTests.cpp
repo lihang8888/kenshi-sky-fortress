@@ -73,11 +73,41 @@ static void TestGunBatch()
     std::puts("PASS gun sockets: logged misplaced batch, 360 headings x 4, reservations, release and facing");
 }
 
+static void TestGunMouse()
+{
+    const double coords[][3]={{-265.953,-49.9929,699.535},{-239.978,-49.9929,693.57},
+        {239.772,-49.9929,693.475},{265.733,-49.9929,699.428}};
+    for(int i=0;i<4;++i)
+    {
+        const double* p=coords[i];
+        Check(GunUsageSlot(p[0],p[1],p[2],true,true) && !GunUsageSlot(p[0],p[1],p[2],false,true) &&
+            !GunUsageSlot(p[0],p[1],p[2],true,false) && !GunUsageSlot(p[0],p[1]+12,p[2],true,true),
+            "217 lowered gun socket filter");
+    }
+    for(int i=0;i<360;++i)
+    {
+        const double a=i*3.141592653589793/180.,dx=sin(a),dz=cos(a);
+        double distance=0,c=0;
+        Check(GunMouseDistance(-100*dx,7,-100*dz,dx,0,dz,101,distance,c) &&
+            fabs(distance-96.5)<1e-6 && c==7,"gun receiver selection");
+        Check(GunMouseDistance(-100*dx,2.5,-100*dz,dx,0,dz,101,distance,c) &&
+            fabs(distance-97.5)<1e-6 && c==2.5,"gun base selection");
+        Check(!GunMouseDistance(-100*dx,7,-100*dz,dx,0,dz,96,distance,c) &&
+            !GunMouseDistance(100*dx,7,100*dz,dx,0,dz,999,distance,c),"wall and behind camera");
+    }
+    double d=0,h=0;
+    Check(GunMouseDistance(0,100,0,0,-1,0,120,d,h) && fabs(d-89.5)<.001 &&
+        !GunMouseDistance(26,100,6,0,-1,0,200,d,h) && !GunMouseDistance(0,100,0,0,0,0,100,d,h),
+        "overhead, neighbouring turret and invalid ray");
+    std::puts("PASS 218 gun mouse: four saved mounts, 360 directions, occlusion and adjacent guns");
+}
+
 int main()
 {
     try
     {
         TestGunBatch();
+        TestGunMouse();
         // 1. WorldToLocalXZ / LocalToWorldXZ round-trip and agreement with VehicleCollision::InPartMargin.
         const double yaws[4] = { 0.0, 0.7853981633974483, -1.2, 3.1415926535897932 };
         const double cx = -2842.5;

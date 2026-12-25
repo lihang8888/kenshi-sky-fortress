@@ -2,7 +2,9 @@
 #pragma once
 #include "NativeDeckProbe.h"
 #include "DeckCharacterPolicy.h"
+#include "DeckEnvelopeSafety.h"
 #include "DeckWorkRoute.h"
+#include "DeckMemberRecovery.h"
 #include "DeckChildMotion.h"
 #include "DeckTranslation.h"
 #include "NativeShapePose.h"
@@ -126,7 +128,12 @@ namespace NativeDeckCharacter
         bool liveShiftVerified,liveRigidVerified,actorPoseVerified;
         DeckCharacterPolicy::InteriorGeometryEvidence interiorEvidence;
         DeckWorkRoute::Cache workRoute;
+        DeckMemberRecovery::RouteIsland routeIsland;
         WorkTrace workTrace;
+        DeckEnvelope::Anchor envelope;
+        DeckEnvelope::FlightFooting flightFooting; // main thread only
+        hand envelopeOwner;
+        unsigned int envelopeChecked;
         void* interiorIdentity;
         Vector initialPlatformPosition,initialDeckOrigin;
         Ogre::Quaternion initialPlatformRotation;
@@ -138,11 +145,11 @@ namespace NativeDeckCharacter
         Context(intptr_t base,void* mesh,const Vector& origin,const hand& target,const Vector& position,const Ogre::Quaternion& rotation,const hand& passenger)
             : shared(new SharedDeck(base,mesh,origin)),api(shared->api),deck(shared->deck),proxy(shared->proxy),mutex(shared->mutex),
             platform(target),person(passenger),platformPosition(position),platformRotation(rotation),character(NULL),liveShiftVerified(false),liveRigidVerified(false),actorPoseVerified(false),
-            interiorIdentity(NULL),initialPlatformPosition(position),initialDeckOrigin(deck.origin()),initialPlatformRotation(rotation),shifts(0),requests(0),accepted(0),rejected(0),updates(0),queries(0),staleMessages(0),pathMeasured(0),lastRejectionLog(0),suppressedRejections(0),lastAcceptedLog(0),lastPlayerOrderLog(0),edgeReported(false),edgeSuccess(false),lastEdgeReport(0),distance(0),pathTotalMs(0),pathMaxMs(0) {}
+            envelopeChecked(0),interiorIdentity(NULL),initialPlatformPosition(position),initialDeckOrigin(deck.origin()),initialPlatformRotation(rotation),shifts(0),requests(0),accepted(0),rejected(0),updates(0),queries(0),staleMessages(0),pathMeasured(0),lastRejectionLog(0),suppressedRejections(0),lastAcceptedLog(0),lastPlayerOrderLog(0),edgeReported(false),edgeSuccess(false),lastEdgeReport(0),distance(0),pathTotalMs(0),pathMaxMs(0) {}
         Context(const boost::shared_ptr<Context>& group,const hand& passenger)
             : shared(group->shared),api(shared->api),deck(shared->deck),proxy(shared->proxy),mutex(shared->mutex),
             platform(group->platform),person(passenger),platformPosition(group->platformPosition),platformRotation(group->platformRotation),character(NULL),
-            liveShiftVerified(group->liveShiftVerified),liveRigidVerified(group->liveRigidVerified),actorPoseVerified(group->actorPoseVerified),interiorEvidence(group->interiorEvidence),interiorIdentity(group->interiorIdentity),
+            liveShiftVerified(group->liveShiftVerified),liveRigidVerified(group->liveRigidVerified),actorPoseVerified(group->actorPoseVerified),interiorEvidence(group->interiorEvidence),envelopeChecked(0),interiorIdentity(group->interiorIdentity),
             initialPlatformPosition(group->initialPlatformPosition),initialDeckOrigin(group->initialDeckOrigin),initialPlatformRotation(group->initialPlatformRotation),shifts(group->shifts),
             requests(0),accepted(0),rejected(0),updates(0),queries(0),staleMessages(0),pathMeasured(0),lastRejectionLog(0),suppressedRejections(0),lastAcceptedLog(0),lastPlayerOrderLog(0),edgeReported(false),edgeSuccess(false),lastEdgeReport(0),distance(0),pathTotalMs(0),pathMaxMs(0) {}
         bool sameRotation(const Ogre::Quaternion& rotation) const
@@ -651,15 +658,18 @@ namespace NativeDeckCharacter
         }
         return closestPointOnlyOriginal(n,p,r,inset,water,out);
     }
+    static volatile LONG pendingFooting=0,pendingIsland=0;
     struct WorkRoute
     {
         DeckWorkRoute::Point start,end;
         Vector localGoal;
         unsigned int initialFace;
         int component;
-        bool projected;
+        bool projected,assisted;
+        enum Failure { INVALID_GOAL, START_MISSING, GOAL_MISSING, CACHED, NATIVE };
+        Failure stage;
         DeckWorkRoute::Status status;
-        WorkRoute():initialFace(~0U),component(-1),projected(false),status(DeckWorkRoute::UNREACHABLE) {}
+        WorkRoute():initialFace(~0U),component(-1),projected(false),assisted(false),stage(INVALID_GOAL),status(DeckWorkRoute::UNREACHABLE) {}
         bool find(Context& owner,const Vector& feet,const Vector& goal)
         {
             const std::vector<int>& comps=owner.shared->faceComponents;
@@ -667,7 +677,17 @@ namespace NativeDeckCharacter
             if(owner.shared->workBounds.outside(goal,owner.deck.origin()))
             { ++owner.workRoute.outside;return false; }
             const unsigned long now=GetTickCount();
-            if(!owner.workRoute.locateStart(owner.deck,comps,feet,owner.shifts,now,start,projected)) return false;
+            stage=START_MISSING;
+            if(!owner.workRoute.locateStart(owner.deck,comps,feet,owner.shifts,now,start,projected))
+            {
+                DeckWorkRoute::Footing& support=owner.workRoute.footing;
+                if(!support.valid(feet,owner.shifts,now) || !owner.proxy || !owner.deck.sourceReady() ||
+                   !DeckWorkRoute::validKey(comps,owner.deck.runtimeIndex(),support.point.key) ||
+                   !owner.proxy->validateFaceKey(support.point.key) || owner.shared->primaryComponent<0 ||
+                   !HasPrimaryComponent(comps,owner.shared->primaryComponent,support.point.key))
+                { support.ask(now);InterlockedExchange(&pendingFooting,1);return false; }
+                start=support.point;projected=assisted=true;
+            }
             initialFace=start.key;
             const int primary=owner.shared->primaryComponent;
             if(primary>=0 && !HasPrimaryComponent(comps,primary,start.key))
@@ -681,7 +701,10 @@ namespace NativeDeckCharacter
             const DeckWorkRoute::Pose pose(owner.platformPosition,f.x,f.z,owner.shifts);
             localGoal=pose.local(goal);
             status=DeckWorkRoute::resolve(owner.deck,owner.workRoute,comps,start,goal,pose,now,end);
-            return status==DeckWorkRoute::DIRECT || status==DeckWorkRoute::EXPANDED;
+            if(status==DeckWorkRoute::DIRECT || status==DeckWorkRoute::EXPANDED)
+            { stage=NATIVE;return true; }
+            stage=(status==DeckWorkRoute::RECENT_MISS || status==DeckWorkRoute::RECENT_FAILURE)?CACHED:GOAL_MISSING;
+            return false;
         }
     };
 
@@ -851,9 +874,9 @@ namespace NativeDeckCharacter
         const Vector rawTarget(goal.x,goal.y,goal.z);
         Vector target=rawTarget,routeStart=start;
         Vector a,b; unsigned int ka=~0U,kb=~0U; int nativeStatus=-1,nativePoints=-1;
+        WorkRoute route;
         try
         {
-            WorkRoute route;
             const bool found=route.find(*c,start,rawTarget);
             a=route.start.position;ka=route.start.key;b=route.end.position;kb=route.end.key;
             if(route.initialFace!=~0U)
@@ -865,6 +888,18 @@ namespace NativeDeckCharacter
                 {
                     if(route.status==DeckWorkRoute::RECENT_MISS || route.status==DeckWorkRoute::RECENT_FAILURE)
                         throw std::runtime_error("endpoint cached unreachable on deck");
+                    if(priority>0 && route.stage==WorkRoute::GOAL_MISSING)
+                    {
+                        const Ogre::Vector3 f=c->platformRotation*Ogre::Vector3::UNIT_Z;
+                        const DeckWorkRoute::Pose pose(c->platformPosition,f.x,f.z,c->shifts);
+                        const bool valid=pose.valid() && ka==h->currentFace && ka==route.initialFace &&
+                            DeckWorkRoute::validKey(comps,c->deck.runtimeIndex(),kb) &&
+                            DeckCharacterPolicy::OnSurface(start,a) && DeckCharacterPolicy::OnSurface(rawTarget,b);
+                        if(valid && c->routeIsland.reject(ka,startComp,DeckCharacterPolicy::FaceKeyComponent(comps,kb),
+                            c->shared->primaryComponent,pose.local(start),c->shared->navChildFingerprint,GetTickCount()))
+                            InterlockedExchange(&pendingIsland,1);
+                        if(!valid) c->routeIsland.cancel();
+                    }
                     throw std::runtime_error("endpoint outside independent deck");
                 }
                 if(route.projected) routeStart=a;
@@ -1037,7 +1072,9 @@ namespace NativeDeckCharacter
                 h->currentFace=ka;
                 setPathOriginal(h,reinterpret_cast<HavokCharacterMessage*>(raw));
                 if(h->pathState!=HavokCharacter::COMPLETE) throw std::runtime_error("native character refused corridor");
+                if(priority>0 || startComp==c->shared->primaryComponent || ka!=kb) c->routeIsland.cancel();
                 ++c->accepted;
+                if(route.assisted) ++c->workRoute.stats.assisted;
                 const DWORD now=GetTickCount();
                 if(c->accepted<=3 || now-c->lastAcceptedLog>=1000)
                 {
@@ -1046,7 +1083,7 @@ namespace NativeDeckCharacter
                         <<" requests="<<c->requests<<" edges="<<h->currentPath.m_size<<" points="<<points.count
                         <<" radiusNative="<<h->radius<<" startKey="<<ka<<" goalKey="<<kb<<" priority="<<priority
                         <<" startY="<<start.y<<" requestedY="<<rawTarget.y<<" surfaceY="<<b.y
-                        <<" component="<<startComp<<" goalSearches="<<c->workRoute.searches
+                        <<" component="<<startComp<<" supportedStart="<<route.assisted<<" goalSearches="<<c->workRoute.searches
                         <<" goalReused="<<c->workRoute.reused<<" goalReprojected="<<c->workRoute.reprojected<<" outside="<<c->workRoute.outside
                         <<" snapped="<<(usedExpandedSnap?1:0)<<" inset="<<(usedInset?1:0)<<" zeroRadius="<<(usedZeroRadius?1:0);
                     Log(event.str());
@@ -1054,11 +1091,22 @@ namespace NativeDeckCharacter
             }
             else
             {
-                throw std::runtime_error("endpoint outside independent deck");
+                throw std::runtime_error(route.stage==WorkRoute::START_MISSING?
+                    "start outside independent deck":"invalid or external goal");
             }
         }
         catch(const std::exception& e)
         {
+            if(route.stage!=WorkRoute::GOAL_MISSING && route.stage!=WorkRoute::CACHED) c->routeIsland.cancel();
+            DeckWorkRoute::RouteStats& stats=c->workRoute.stats;
+            switch(route.stage)
+            {
+            case WorkRoute::START_MISSING: ++stats.startMiss;break;
+            case WorkRoute::GOAL_MISSING: ++stats.goalMiss;break;
+            case WorkRoute::CACHED: ++stats.cachedMiss;break;
+            case WorkRoute::INVALID_GOAL: ++stats.invalidGoal;break;
+            default: ++stats.nativeFail;break;
+            }
             ++c->rejected; h->clearPath(); h->pathState=HavokCharacter::FAILED;
             // Failed external jobs may retry every frame. Keep exact counters,
             // but limit detailed formatting/writes after the first failures.
@@ -1068,7 +1116,9 @@ namespace NativeDeckCharacter
             std::ostringstream event; event<<"DECK_CHARACTER_PATH accepted=0 character="<<c->person.index<<':'<<c->person.serial
                 <<" request="<<c->requests<<" priority="<<priority<<" start=("<<start.x<<','<<start.y<<','<<start.z
                 <<") goal=("<<target.x<<','<<target.y<<','<<target.z<<") startKey="<<ka<<" goalKey="<<kb
-                <<" startProjectionError="<<(start-a).dot(start-a)<<" goalProjectionError="<<(target-b).dot(target-b)
+                <<" currentFace="<<h->currentFace<<" supportedStart="<<route.assisted
+                <<" startProjectionError="<<(ka==~0U?-1:(start-a).dot(start-a))
+                <<" goalProjectionError="<<(kb==~0U?-1:(target-b).dot(target-b))
                 <<" nativeStatus="<<nativeStatus<<" points="<<nativePoints<<" shifts="<<c->shifts<<" suppressed="<<c->suppressedRejections<<" reason=\""<<e.what()<<'"'; Log(event.str());
             c->suppressedRejections=0;
         }

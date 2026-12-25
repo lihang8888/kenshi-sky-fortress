@@ -122,8 +122,10 @@
     bool BuildingNearLoadedVehicleDeck(Building* cb, Building* host)
     {
         if(!cb || !host || cb == host || !IsDrivableVehicleBuilding(host)) return false;
-        if(cb->pos.y < host->pos.y - 30.0f || cb->pos.y > host->pos.y + 420.0f) return false;
         const Ogre::Vector3 local = host->getOrientation().Inverse() * (cb->pos - host->pos);
+        if(cb->pos.y < host->pos.y - 30.0f || cb->pos.y > host->pos.y + 420.0f)
+            return DeckPlacementSnap::GunUsageSlot(local.x,local.y,local.z,cb->getBuildingClass()==BCTYPE_TURRET,
+                TemplateID(host)=="100005-FloatingBaseMovementLab.mod") && cb->getMountedBuilding().getBuilding()==host;
         return fabs(local.x) <= 580.0f && fabs(local.z) <= 680.0f;
     }
 
@@ -138,6 +140,20 @@
         }
         if(g_loadSnapshot.present)
         {
+            if(cb->getBuildingClass()==BCTYPE_TURRET &&
+               g_loadSnapshot.templateID=="100005-FloatingBaseMovementLab.mod")
+            {
+                const std::string uid=VehicleUID(cb);
+                for(size_t i=0;!uid.empty() && i<g_loadSnapshot.buildings.size();++i)
+                {
+                    const DeckSave::BuildingRecord& rec=g_loadSnapshot.buildings[i];
+                    if(uid!=rec.instanceID || TemplateID(cb)!=rec.templateID) continue;
+                    const Vector& p=rec.localPosition;
+                    if(DeckPlacementSnap::GunUsageSlot(p.x,p.y,p.z,true,true) &&
+                       DeckSave::Same(SaveIdentity(cb->getHandle()),rec.identity)) return true;
+                    break;
+                }
+            }
             const Ogre::Vector3 snapPos(
                 static_cast<float>(g_loadSnapshot.position.x),
                 static_cast<float>(g_loadSnapshot.position.y),

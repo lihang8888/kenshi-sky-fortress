@@ -181,8 +181,43 @@ namespace DeckWorkRoute
         bool expanded;
         Hint():component(-1),shifts(0),stamp(0),expanded(false) {}
     };
+    // AI callbacks can run off the physics thread. They ask for a check
+    // and consume only a value published under this member's deck lock.
+    struct Footing
+    {
+        bool pending,attempted;
+        unsigned int shift;
+        unsigned long requested,stamp;
+        Vector feet;
+        Point point;
+        Footing():pending(false),attempted(false),shift(0),requested(0),stamp(0) {}
+        void ask(unsigned long now) { pending=true;requested=now; }
+        bool begin(unsigned long now)
+        {
+            if(!pending) return false;
+            if(static_cast<unsigned long>(now-requested)>=350UL) { pending=false;return false; }
+            if(attempted && point.key==~0U && static_cast<unsigned long>(now-stamp)<80UL) return false;
+            pending=false;attempted=true;stamp=now;point.key=~0U;
+            return true;
+        }
+        void publish(const Vector& from,const Point& p,unsigned int step)
+        { feet=from;point=p;shift=step; }
+        bool valid(const Vector& from,unsigned int step,unsigned long now) const
+        {
+            return point.key!=~0U && step==shift && static_cast<unsigned long>(now-stamp)<125UL &&
+                   nearPoint(feet,from);
+        }
+    };
+    struct RouteStats
+    {
+        unsigned int startMiss,goalMiss,cachedMiss,invalidGoal,nativeFail,assisted,checks,verified,vertical;
+        RouteStats():startMiss(0),goalMiss(0),cachedMiss(0),invalidGoal(0),nativeFail(0),assisted(0),
+                     checks(0),verified(0),vertical(0) {}
+    };
     struct Cache
     {
+        Footing footing;
+        RouteStats stats;
         Hint hints[8];
         unsigned int next,searches,reused,reprojected,repeatMisses,misses,blocked,outside;
         Vector feet;
@@ -194,7 +229,7 @@ namespace DeckWorkRoute
         Cache():next(0),searches(0),reused(0),reprojected(0),repeatMisses(0),misses(0),blocked(0),outside(0),standingShift(0),standingTime(0) {}
         void clear()
         {
-            next=0;miss.clear();failures.clear();standing.key=~0U;
+            footing=Footing();next=0;miss.clear();failures.clear();standing.key=~0U;
             for(int i=0;i<8;++i) hints[i].component=-1;
         }
         template<class Mesh> bool locateStart(Mesh& mesh,const std::vector<int>& comps,const Vector& from,
@@ -242,7 +277,14 @@ namespace DeckWorkRoute
             {
                 const Vector at=q+ringOffset(j,radii[i]);
                 Point p;p.key=mesh.closest(at,p.position,Vector(8,36,8));
-                if(!usable(comps,ka,q,p)) continue;
+                if(!usable(comps,ka,q,p))
+                {
+                    // A nearer floor in the tall query can hide a connected
+                    // walkable face at the actual level of the workstation.
+                    if(p.key==~0U || !p.position.finite() || fabs(p.position.y-q.y)<=4) continue;
+                    p.key=mesh.closest(at,p.position,Vector(8,4,8));
+                    if(!usable(comps,ka,q,p) || fabs(p.position.y-q.y)>4) continue;
+                }
                 const Vector d=p.position-q;
                 const double distance=d.x*d.x+d.z*d.z+9.0*d.y*d.y;
                 if(distance<best) { best=distance;out=p; }

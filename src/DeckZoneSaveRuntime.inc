@@ -88,6 +88,52 @@
         return NativeSavePath(fs->writeFile(name))==dest;
     }
 
+    // A new building can receive its first persistent UID inside the native
+    // writer, after CaptureDeckSave. Never synthesize a UID or edit a zone.
+    void CompleteSavedChildren(const DeckSave::Snapshot& s,const DeckZoneSave::InteriorAudit& audit,
+        const DeckZoneSave::ListedBuildings& listed)
+    {
+        DeckSave::BuildingIndex known;
+        for(size_t i=0;i<s.buildings.size();++i) known.add(s.buildings[i]);
+        Building* host=SavedHandle(s.platform).getBuilding();
+        if(!OwnVehicle(host) || VehicleUID(host)!=s.instanceID) return;
+        const Ogre::Quaternion pose=host->getOrientation();
+        if(!DeckSave::PoseMatches(s,PositionOf(host),pose.w,pose.x,pose.y,pose.z)) return;
+        const Ogre::Quaternion inv=pose.Inverse();
+        DeckSave::Snapshot updated=s;
+        size_t missing=0;
+        for(size_t i=0;i<audit.tracked.size();++i)
+        {
+            const DeckSave::Identity& id=audit.tracked[i];
+            if(DeckSave::Same(id,s.platform) || known.handles.count(id)) continue;
+            ++missing;
+            const DeckZoneSave::ListedBuildings::Item* item=listed.unique(id);
+            if(!item || !item->fresh || item->uid==s.instanceID || updated.buildings.size()>=16384) continue;
+            Building* cb=SavedHandle(id).getBuilding();
+            if(!cb || cb==host || cb->isDestroyed() || !DeckSave::Same(id,SaveIdentity(cb->getHandle())) ||
+               SafeBuildingFaction(cb)!=SafeBuildingFaction(host) || TemplateID(cb)!=item->model) continue;
+            const std::string uid=VehicleUID(cb);
+            if(!uid.empty() && uid!=item->uid) continue;
+            if(item->parent.container || audit.links.count(id) || !cb->isInsideBuilding.isNull())
+            {
+                if(!listed.linked(audit,id) || !DeckSave::Same(item->parent,SaveIdentity(cb->isInsideBuilding))) continue;
+            }
+            else if(cb->getMountedBuilding().getBuilding()!=host) continue;
+            DeckSave::BuildingRecord rec;
+            if(CaptureChildRecord(host,cb,inv,item->uid,item->model,rec) && known.add(rec))
+                updated.buildings.push_back(rec);
+        }
+        if(!missing) return;
+        const size_t added=updated.buildings.size()-s.buildings.size();
+        DeckSave::Snapshot checked;
+        const bool written=added && DeckSave::Decode(DeckSave::Encode(updated),checked) &&
+            checked.buildings.size()==updated.buildings.size() && WriteDeckSave(updated);
+        std::ostringstream ev;
+        ev<<"DECK_SAVE_CHILDREN_LATE missing="<<missing<<" verified="<<added<<" written="<<written
+          <<" buildings="<<(written?updated.buildings.size():s.buildings.size());
+        Record(ev.str());
+    }
+
     void SyncSavedShip(SaveFileSystem* fs,const DeckSave::Snapshot& s)
     {
         using namespace DeckZoneSave;
@@ -121,6 +167,8 @@
         for(size_t j=0;j<s.buildings.size();++j) trackedUIDs.insert(s.buildings[j].instanceID);
 
         InteriorAudit audit;
+        ListedBuildings listed;
+        bool allParsed=true;
         audit.tracked.push_back(s.platform);
         for(size_t j=0;j<s.buildings.size();++j) audit.tracked.push_back(s.buildings[j].identity);
         const std::map<std::string,std::vector<hand> >::const_iterator children=g_deckChildHandles.find(s.instanceID);
@@ -169,13 +217,22 @@
             {
                 bool parsed=false;
                 ZoneSummary summary;
-                try { InspectZoneBuildings(bytes,summary); parsed=true; }
-                catch(...) { parsed=false; }
+                // A container or inventory can precede the actual -S23
+                // state. Use the strict load reader for identity evidence.
+                bool evidence=false;
+                try { InspectZoneBuildings(bytes,summary,true); parsed=true;evidence=true; }
+                catch(...)
+                {
+                    allParsed=false;
+                    try { InspectZoneBuildings(bytes,summary);parsed=true; }
+                    catch(...) { parsed=false; }
+                }
                 if(deckZone) Require(parsed);
                 if(parsed)
                 {
                     for(size_t j=0;j<summary.items.size();++j)
                     {
+                        if(evidence) listed.add(summary.items[j],z.fresh);
                         const std::string& uid=summary.items[j].uid;
                         if(!trackedUIDs.count(uid)) continue;
                         if(!ambiguousCanonical.count(uid))
@@ -196,9 +253,12 @@
             if(!z.fresh) z.bytes.swap(bytes);
         }
 
+        const size_t local=audit.matched;
+        const size_t across=listed.resolve(audit);
         std::ostringstream report;
         report<<"DECK_INTERIOR_AUDIT records="<<audit.parents<<" marked="<<audit.marked
-            <<" expected="<<audit.expected<<" matched="<<audit.matched;
+            <<" expected="<<audit.expected<<" matched="<<audit.matched
+            <<" local="<<local<<" crossZone="<<across<<" parsedAll="<<allParsed;
         Record(report.str());
         if(audit.expected!=audit.matched)
             Record("DECK_INTERIOR_INCOMPLETE: unresolved interior references in native zone output.");
@@ -272,6 +332,11 @@
         commitEv<<"DECK_ZONE_COMMIT uid="<<s.instanceID<<" current="<<currentKey
             <<" retiredUnlisted="<<retiredUnlisted<<" retiredListed="<<retiredListed<<" retired="<<retiredList;
         Record(commitEv.str());
+        if(allParsed)
+        {
+            try { CompleteSavedChildren(s,audit,listed); }
+            catch(...) { Record("DECK_SAVE_CHILDREN_LATE unavailable=1"); }
+        }
     }
 
     bool CommitShipHook(SaveFileSystem* fs,const std::string& path)

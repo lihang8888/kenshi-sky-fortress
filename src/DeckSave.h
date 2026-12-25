@@ -95,6 +95,15 @@ namespace DeckSave
     };
     inline bool Same(const Identity& a,const Identity& b)
     { return a.type==b.type && a.container==b.container && a.containerSerial==b.containerSerial && a.index==b.index && a.serial==b.serial; }
+    // Only a node still owned by this exact pre-mount building may follow
+    // the native container change. A reused index or a live third owner vetoes.
+    inline bool RebindGunOwner(const Identity& node,const Identity& saved,const Identity& before,
+                               const Identity& after,bool otherLive)
+    {
+        return !otherLive && node.index && node.serial && after.index && after.serial &&
+            before.type==after.type && saved.type==after.type &&
+            !Same(node,after) && (Same(node,before) || Same(node,saved));
+    }
     inline bool SameObjectIdentity(const Identity& a,const Identity& b)
     { return a.type==b.type && a.index==b.index && a.serial==b.serial && a.index!=0 && a.serial!=0; }
     inline bool PositionValid(const Vector& p)

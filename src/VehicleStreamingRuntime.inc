@@ -117,6 +117,11 @@
                 if(g_freeFlight.braking()) intent=Vector();
                 const Ogre::Vector3 offset=bounds.mCenter-b->pos;
                 AppendStreamRegion(position,offset,bounds.mHalfSize);
+                if(g_freeFlight.waitingForRegion())
+                {
+                    const float r=static_cast<float>(g_freeFlight.corridorRadius());
+                    AppendStreamRegion(g_freeFlight.corridor(),Ogre::Vector3::ZERO,Ogre::Vector3(r,0,r));
+                }
                 AppendStreamRegion(VehicleStreaming::Lookahead(position,g_freeFlight.velocity(),intent),offset,bounds.mHalfSize);
                 AppendStreamRegion(VehicleStreaming::Lookahead(position,g_freeFlight.velocity(),Vector()),offset,bounds.mHalfSize);
             }

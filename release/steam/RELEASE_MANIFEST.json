@@ -1,14 +1,14 @@
 {
   "modName": "FloatingBaseMovementLab",
-  "version": "0.0.46.204",
-  "generatedAt": "2026-12-24T19:55:21.4749392+08:00",
+  "version": "0.0.46.215",
+  "generatedAt": "2026-12-25T02:38:51.9377855+08:00",
   "fileCount": 59,
-  "totalBytes": 19557526.0,
-  "totalMB": 18.65,
+  "totalBytes": 19663510.0,
+  "totalMB": 18.75,
   "zipArchive": {
-    "file": "FloatingBaseMovementLab-0.0.46.204.zip",
-    "bytes": 5084015,
-    "sha256": "80D5BDE47ABDFE48ADF0ED250822F497AA0CC48B25A5AFF73637C9E1E3852628"
+    "file": "FloatingBaseMovementLab-0.0.46.215.zip",
+    "bytes": 5132753,
+    "sha256": "FCE5332329E894A0ABF5F12B614C93A283B179A567340EE821A4C77C13FCC279"
   },
   "previewImage": {
     "file": "preview_1024.jpg",
@@ -20,7 +20,7 @@
     {
       "path": "操作说明.txt",
       "bytes": 6215,
-      "sha256": "938902405AC100F26677D63F7CFCDAE81D5E7E015AE88D5E8FAD3E0CC9D8531D"
+      "sha256": "D63C28EF69B512C11A31D22DE3D1F3C2C222537A5EF89DF86DC7276B3BEAF300"
     },
     {
       "path": "buildings/SkyFortress/FBSkyAnchor.mesh",
@@ -274,8 +274,8 @@
     },
     {
       "path": "FloatingBaseMovementLab.dll",
-      "bytes": 2353664,
-      "sha256": "D4A9B5855272E377D2302D1EC57EFFC078F9A3DC223A3F286CB5806F2F8F670F"
+      "bytes": 2459648,
+      "sha256": "13EF8D929F2054FA993494253B220F4BDEF08CDA86D75863A26C3D759434B06C"
     },
     {
       "path": "FloatingBaseMovementLab.mod",
@@ -300,7 +300,7 @@
     {
       "path": "README.txt",
       "bytes": 6141,
-      "sha256": "4D71C42C15CE370A295207248864E19591F00DEF5AB472258A8A7DC4E542B13B"
+      "sha256": "AE83D99A1CC92F8334CD7BE8BEC6D87B1BC741BC4F58BC020B4FDC803B6BC640"
     },
     {
       "path": "settings.ini",

@@ -185,6 +185,9 @@ namespace DeckZoneSave
     struct InteriorAudit
     {
         std::vector<DeckSave::Identity> tracked;
+        typedef std::map<DeckSave::Identity,DeckSave::Identity,DeckSave::IdentityLess> Links;
+        Links links;
+        std::set<DeckSave::Identity,DeckSave::IdentityLess> repeated;
         size_t parents,marked,expected,matched;
         InteriorAudit():parents(0),marked(0),expected(0),matched(0) {}
         bool watches(const DeckSave::Identity& id) const
@@ -203,6 +206,7 @@ namespace DeckZoneSave
                 for(ChildRefs::const_iterator c=r.children.begin();c!=r.children.end();++c)
                 {
                     ++expected;
+                    if(!links.insert(std::make_pair(c->second,r.handle)).second) repeated.insert(c->second);
                     for(It obj=records.begin();obj!=records.end();++obj)
                         if(DeckSave::Same(c->second,obj->second.handle) && DeckSave::Same(r.handle,obj->second.parent) &&
                            references.count(obj->first)) { ++matched;break; }
@@ -442,6 +446,55 @@ namespace DeckZoneSave
             }
         }
     }
+    // Join only listed native building lists, independent of the order in
+    // which the save filesystem returned the parent and child zones.
+    struct ListedBuildings
+    {
+        struct Item
+        {
+            DeckSave::Identity parent;
+            std::string uid,model;
+            bool fresh;
+        };
+        typedef std::map<DeckSave::Identity,Item,DeckSave::IdentityLess> Items;
+        Items items;
+        std::set<DeckSave::Identity,DeckSave::IdentityLess> duplicate;
+        std::set<std::string> seen,ambiguous;
+        void add(const ZoneItemSpan& row,bool fresh)
+        {
+            if(!seen.insert(row.uid).second) ambiguous.insert(row.uid);
+            if(row.id.type || !row.id.container || !row.id.index || !row.id.serial ||
+               !row.id.containerSerial || row.uid.empty() || row.model.empty() ||
+               !row.stateStart || row.stateKey!=row.uid+"-S23") return;
+            Item item;
+            item.parent=row.parent;item.uid=row.uid;item.model=row.model;item.fresh=fresh;
+            if(!items.insert(std::make_pair(row.id,item)).second) duplicate.insert(row.id);
+        }
+        const Item* unique(const DeckSave::Identity& id) const
+        {
+            Items::const_iterator it=items.find(id);
+            return it==items.end() || duplicate.count(id) || ambiguous.count(it->second.uid)?NULL:&it->second;
+        }
+        bool linked(const InteriorAudit& audit,const DeckSave::Identity& child) const
+        {
+            InteriorAudit::Links::const_iterator it=audit.links.find(child);
+            const Item* row=unique(child);
+            return row && it!=audit.links.end() && !audit.repeated.count(child) &&
+                !DeckSave::Same(it->second,child) && unique(it->second) && DeckSave::Same(it->second,row->parent);
+        }
+        size_t resolve(InteriorAudit& audit) const
+        {
+            size_t across=0;
+            audit.matched=0;
+            for(InteriorAudit::Links::const_iterator it=audit.links.begin();it!=audit.links.end();++it)
+                if(linked(audit,it->first))
+                {
+                    ++audit.matched;
+                    if(it->first.container!=it->second.container) ++across;
+                }
+            return across;
+        }
+    };
     inline std::string RetireByUIDs(const std::string& bytes,const std::set<std::string>& staleUIDs,size_t& removedOut)
     {
         removedOut=0;

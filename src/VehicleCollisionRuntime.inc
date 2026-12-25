@@ -388,13 +388,27 @@
             if(motion.dot(motion)>0.01)
             {
                 const Ogre::Vector3 check= b->pos+Ogre::Vector3(static_cast<float>(motion.x),static_cast<float>(motion.y),static_cast<float>(motion.z));
-                if(!DeckDestinationLoaded(b,check,radius))
+                const DeckCruise::RegionState region=DeckRegionState(b,check,radius);
+                if(region!=DeckCruise::RegionReady)
                 {
-                    // Residency prefetch already requests the braking corridor.
-                    // Wait for it rather than treating an empty query as clear.
+                    // Nothing has moved yet. Discard the speculative integration,
+                    // including yaw, and keep only an existing waypoint command.
+                    DeckCruise::Controller hold=previous;
+                    if(g_altPhase==ALT_IDLE && hold.waitForRegion(region,Vector(check.x,check.y,check.z),radius))
+                    {
+                        g_freeFlight=hold;g_yaw.stop();g_streamStamp=0;
+                        g_collisionForecastStamp=0;g_collisionForecastFrame=0;
+                        std::ostringstream wait;
+                        wait<<"VEHICLE_CORRIDOR_WAIT reason="<<DeckCruise::RegionReason(region)
+                            <<" check="<<check<<" radius="<<radius<<" target=("<<hold.goal().x<<','<<hold.goal().z
+                            <<") committed=0";
+                        Record(wait.str());return false;
+                    }
+                    // Manual driving, invalid geometry and out-of-map requests
+                    // must not leave an automatic restart pending.
                     g_freeFlight.brake();g_yaw.brake();g_driveAxes=Vector();g_drivePointInput.block();
                     g_collisionNotice=L"碰撞保护：制动范围尚未加载，正在刹车";
-                    Record("VEHICLE_COLLISION_BRAKE reason=braking_corridor_unloaded");
+                    Record(std::string("VEHICLE_COLLISION_BRAKE reason=braking_corridor_unloaded detail=")+DeckCruise::RegionReason(region));
                 }
                 else
                 {
