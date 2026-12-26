@@ -8,9 +8,8 @@ A buildable, live-crew, all-terrain drivable mobile airship base mod and native 
 
 Powered by an **independent synchronized deck navmesh** and real-time actor/building motion sync, the Sky Fortress lets your squad walk, use multi-floor stairs, operate workbenches, sleep, fire turrets at ground targets, and board or disembark freely while the airship is flying, climbing, turning, or moored — **with no dedicated pilot required**.
 
-- [Steam Workshop](https://steamcommunity.com/sharedfiles/filedetails/?id=3861495070) · [0.0.46.204 changes and save compatibility](release/steam/CHANGELOG_0.0.46.204_EN.txt)
-- **Earlier GitHub release** [**v0.0.46.189**](https://github.com/lihang8888/kenshi-sky-fortress/releases/tag/v0.0.46.189)
-- **Direct Archive Download**: [FloatingBaseMovementLab-0.0.46.189.zip](https://github.com/lihang8888/kenshi-sky-fortress/releases/download/v0.0.46.189/FloatingBaseMovementLab-0.0.46.189.zip)
+- [Steam Workshop](https://steamcommunity.com/sharedfiles/filedetails/?id=3861495070) · [0.0.46.224 changes and save compatibility](release/steam/CHANGELOG_0.0.46.224_EN.txt)
+- [GitHub Releases](https://github.com/lihang8888/kenshi-sky-fortress/releases)
 
 ---
 
@@ -20,7 +19,7 @@ Powered by an **independent synchronized deck navmesh** and real-time actor/buil
 2. **Hard Dependency**: [**RE_Kenshi 0.3.5**](https://www.nexusmods.com/kenshi/mods/847) (includes `KenshiLib 0.5.0`)
    - This mod loads a compiled native C++ engine plugin (`FloatingBaseMovementLab.dll`) through `RE_Kenshi`. Install `RE_Kenshi` manually first.
 3. **Installation Steps**:
-   - Download `FloatingBaseMovementLab-0.0.46.189.zip` from [Releases](https://github.com/lihang8888/kenshi-sky-fortress/releases/tag/v0.0.46.189).
+   - Download the latest `FloatingBaseMovementLab-*.zip` package from [Releases](https://github.com/lihang8888/kenshi-sky-fortress/releases).
    - Extract the `FloatingBaseMovementLab/` folder into `<Kenshi>\mods\`:
      ```text
      <Kenshi>\mods\FloatingBaseMovementLab\
@@ -66,7 +65,7 @@ All 5 ship structures are unlocked on starting tech with low material costs so y
 - **Fixed-Column Telemetry**: Four fixed-width slots separated by thin dividers so changing text never clips ground clearance:
   1. Speed in Kenshi-native **`mph`** (or `供电` / `锁定` when moored wind-power generation is active; negative speed when reversing)
   2. Heading (`000°`–`359°`)
-  3. Fixed-slot vertical trend indicator (`↑` climb, `↓` descend, `—` level)
+  3. Fixed-slot vertical trend indicator (`^` climb, `v` descend, `-` level)
   4. Hull-bottom ground clearance in meters (`m`) with safe/caution/danger coloring
 - **Actions & Dropdowns**:
   - **Takeoff / Landing (`升空` / `降落`)**: Automatically retracts the gangway / exits moored generation before lifting off; landing probes terrain and settles smoothly onto 8 mooring legs (stable once >= 3 opposing legs contact terrain). Shows gangway deploy/retract controls when docked.

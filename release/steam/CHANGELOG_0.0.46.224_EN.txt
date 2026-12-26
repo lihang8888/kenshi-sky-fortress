@@ -1,0 +1,10 @@
+0.0.46.224  Flight stability and crew pathfinding
+
+- Reduced unexpected stops on long flights, turns and altitude changes as crew cross bow gun platforms, slopes and stairs.
+- The ship keeps its waypoint while waiting for the next region to load and resumes when the area is ready.
+- Improved routing inside multistorey buildings. After repeated path failures, crew check for safe footing connected to the main deck routes.
+- Improved recovery of indoor crew left behind after loading a save. The ship verifies the crew member, building and floor before reconnecting them.
+- Fixed picking issues with bow turrets. Speed and heading have separate readouts. The altitude indicator shows ^ for climbing, v for descending and - for level flight.
+
+Updating
+No turret rebuild is needed when upgrading from 204 or 215. Back up your save first. Controls may still take a few seconds to respond after saving. Check your crew count before departure.

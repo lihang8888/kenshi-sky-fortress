@@ -66,7 +66,7 @@ Ship Command Mode & Bridge Pill (top-center bar):
     landing settles on 8 mooring legs (requires >= 3 legs grounded).
   * Speed presets: 4.5 / 8.9 / 16.8 mph dropdown (matching Kenshi's native
     mph scale); fixed-column top telemetry shows speed, heading,
-    climb/descend/level arrow (↑/↓/—), and ground clearance.
+    vertical trend (^ climbing, v descending, - level), and ground clearance.
   * Altitude presets: Low 30m / Mid 55m / High 90m plus -5m / +5m trim.
   * Brake (刹车), Camera Follow / Free (自由镜头 / 跟随), Center (回中).
 - Secondary Drawer (更多 ▾):

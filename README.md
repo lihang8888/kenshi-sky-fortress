@@ -8,9 +8,8 @@
 
 与只能静态停泊的建筑不同，本项目内建**独立甲板寻路网**与**实时运动同步系统**：飞艇在平移、升降、转向、停泊或跨区块巡航时，船上的房屋、工作台、床铺、储物箱、炮台与探照灯都会严格随船体同步；全体船员可正常行走、上下双层楼梯、生产、休息、射击地面目标与上下舷梯，并且**无需额外指定驾驶员**。
 
-- [Steam 创意工坊](https://steamcommunity.com/sharedfiles/filedetails/?id=3861495070) · [0.0.46.204 更新说明与旧存档注意事项](release/steam/CHANGELOG_0.0.46.204_ZH.txt)
-- **GitHub 历史发行包** [**v0.0.46.189**](https://github.com/lihang8888/kenshi-sky-fortress/releases/tag/v0.0.46.189)
-- **直接下载整合包**：[FloatingBaseMovementLab-0.0.46.189.zip](https://github.com/lihang8888/kenshi-sky-fortress/releases/download/v0.0.46.189/FloatingBaseMovementLab-0.0.46.189.zip)
+- [Steam 创意工坊](https://steamcommunity.com/sharedfiles/filedetails/?id=3861495070) · [0.0.46.224 更新说明与旧存档注意事项](release/steam/CHANGELOG_0.0.46.224_ZH.txt)
+- [GitHub Releases](https://github.com/lihang8888/kenshi-sky-fortress/releases)
 
 ---
 
@@ -36,7 +35,7 @@
 
 ### 2. 安装步骤
 
-1. 从 [Releases 页面](https://github.com/lihang8888/kenshi-sky-fortress/releases/tag/v0.0.46.189) 下载 `FloatingBaseMovementLab-0.0.46.189.zip`。
+1. 从 [Releases 页面](https://github.com/lihang8888/kenshi-sky-fortress/releases) 下载最新发布的 `FloatingBaseMovementLab-*.zip` 安装包。
 2. 解压后将内部的 `FloatingBaseMovementLab/` 文件夹完整放入游戏目录的 `<Kenshi>\mods\` 下，保证目录结构如下：
    ```text
    <Kenshi>\mods\FloatingBaseMovementLab\
@@ -89,7 +88,7 @@
 - **实时遥测 4 栏显示**：
   1. **航速 / 停驻状态**（原生 `mph` 单位，与角色面板速度同口径，如 `8.9mph` / 倒挡 `-4.5mph`；开启停驻发电时显示 `供电` 或 `锁定`）
   2. **航向**（`000°`～`359°`，正北/+Z 为 `000°`）
-  3. **升降趋势固定箭头**（上升 `↑`、下降 `↓`、平飞 `—`，固定占位不挤占右侧宽度）
+  3. **升降状态**（上升 `^`、下降 `v`、平飞 `-`，固定占位不挤占右侧宽度）
   4. **船底离地高度**（单位 `m`，并根据净空自动切换安全绿 / 警戒黄 / 危险红配色）
 - **控制按钮**：
   - **升空 / 降落**：停泊态点击「升空」会自动先收回舷梯或退出停驻发电再起飞；空中点击「降落」会自动探测下方地形并平滑落地，8 条锚定支腿至少 3 条跨前后左右触地即判定稳固停泊；停泊后该栏位自动切换为「放下 / 收回舷梯」。
