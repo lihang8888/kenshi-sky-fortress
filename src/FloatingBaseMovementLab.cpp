@@ -17,6 +17,8 @@
 #include <kenshi/Building/UseableStuff.h>
 #include <kenshi/Building/LightBuilding.h>
 #include <kenshi/Building/TurretBuilding.h>
+class GunClassPersonal;
+#include <kenshi/GunClass.h>
 #include <kenshi/Building/RainCollectorBuilding.h>
 #include <kenshi/Item.h>
 #include <kenshi/Inventory.h>
@@ -117,6 +119,8 @@
 #include "VehicleAnchors.h"
 #include "VehicleStreaming.h"
 #include "VehicleAltitude.h"
+#include "VehicleDiscovery.h"
+#include "VehicleVisualUpdates.h"
 #include "VehicleDeckTerrain.h"
 #include "VehicleAvoidance.h"
 #include "VehicleTerrainFollow.h"
@@ -378,7 +382,6 @@ namespace
     void ArmShipAirShadowFromBuilding(Building* b);
     float VehicleDeckMinY(Building* b);
     float VehicleDeckMaxY(Building* b);
-    void GangwayVisualSnapshot(unsigned int& version,VehicleStairTower::Plan& outPlan,bool& visible,float& progress);
     bool GangwayCrewBlockingRetract();
     void ToggleGangway(MyGUI::WidgetPtr);
     void CancelGangway(bool settle);
@@ -474,6 +477,7 @@ namespace
     float g_vehicleDiscoverTime=1,g_vehiclePrepareWait=0;
     std::string TemplateID(RootObject* object);
     std::string VehicleUID(Building* b);
+    std::string PersistentUID(Building* b);
     Faction* SafeBuildingFaction(Building* b);
     bool OwnVehicle(Building* b);
     Town* PlayerShipTown(Building* b);
@@ -1265,18 +1269,37 @@ namespace
         NativePlatformMotion::Gate gate;
         hand recent[32];
         unsigned int next;
-        CreatedVehicles():next(0) {}
+        // Keep a new hull's live key stable across its first save. Only the
+        // frame-thread discovery pass registers keys. Readers include physics.
+        std::map<TargetKey,std::string> commissioned;
+        volatile LONG hasKeys;
+        volatile LONG revision;
+        CreatedVehicles():next(0),hasKeys(0),revision(0) {}
+        std::string lookup(const hand& h)
+        {
+            NativeDeckCharacter::Guard guard(gate.mutex);
+            const std::map<TargetKey,std::string>::const_iterator it=commissioned.find(TargetKey(h));
+            return it!=commissioned.end()?it->second:std::string();
+        }
+        bool commission(const hand& h,const std::string& key)
+        {
+            NativeDeckCharacter::Guard guard(gate.mutex);
+            if(!commissioned.insert(std::make_pair(TargetKey(h),key)).second) return false;
+            InterlockedExchange(&hasKeys,1);
+            return true;
+        }
         void add(const hand& h)
         {
             NativeDeckCharacter::Guard guard(gate.mutex);
-            recent[next++%32]=h;
+            VehicleDiscovery::Remember<TargetKey>(recent,next,h);
+            InterlockedIncrement(&revision);
         }
         void read(std::vector<hand>& result)
         {
             NativeDeckCharacter::Guard guard(gate.mutex);
             for(unsigned int i=0;i<next && i<32;++i) result.push_back(recent[i]);
         }
-        void clear() { NativeDeckCharacter::Guard guard(gate.mutex);next=0; }
+        void clear() { NativeDeckCharacter::Guard guard(gate.mutex);next=0;commissioned.clear();InterlockedExchange(&hasKeys,0);InterlockedIncrement(&revision); }
     } g_createdVehicles;
     struct LiveBuildingHandleKey
     {
@@ -1449,9 +1472,11 @@ namespace
             const hand h=self->getHandle();
             if(IsTrackedShipOrDeckBuilding(self, h))
                 g_liveBuildingHandles.record(self,h);
-            if(g_streamReady && VehicleCatalog::Drivable(TemplateID(self)))
+            if(VehicleCatalog::Drivable(TemplateID(self)))
             {
+                // Visual discovery only needs the handle. Keep regional operations guarded.
                 g_createdVehicles.add(h);
+                if(!g_streamReady) { Record("VEHICLE_PHYSICAL_CREATE stream_disabled=1");return result; }
                 g_trackedShipDeckScope.addHandle(h);
                 if(OwnVehicle(self)) ArmShipAirShadowFromBuilding(self);
                 std::ostringstream ev;ev<<"VEHICLE_PHYSICAL_CREATE target="<<self->pos<<" container="<<h.container
@@ -4459,7 +4484,11 @@ namespace
             Character* c=members[i]->person.getCharacter(); CharMovement* m=c?c->getMovement():NULL;
             if(!sealedShip) members[i]->flightFooting.clear();
             if(m && m->havokCharacter==members[i]->character) ResolveDeckGround(*members[i],m,true);
-            try { SampleEnvelopeAnchor(*members[i],b,m,sampleTime); }
+            try
+            {
+                if(c && c->inSomething==IN_NOTHING) SampleEnvelopeAnchor(*members[i],b,m,sampleTime);
+                else members[i]->envelope.clear();
+            }
             catch(...) { members[i]->envelope.clear(); }
             const Ogre::Vector3 p=m?m->getPosition():Ogre::Vector3::ZERO;
             bool navOk=false, floorOk=false;
@@ -4594,7 +4623,7 @@ namespace
 
     bool ShouldResetStaleDeckFloorState(Building* b, Character* c, CharMovement* m, bool allowFloorZeroCheck)
     {
-        if(!b || !c || !m) return false;
+        if(!b || !c || !m || c->inSomething!=IN_NOTHING) return false;
         const Ogre::Vector3 p = m->getPosition();
         const bool nearOpenDeckPlane =
             fabs(p.y - (b->pos.y + 16.0f)) <= 4.0f ||
@@ -4755,7 +4784,7 @@ namespace
             NativeDeckCharacter::Scope scope(*item.context);
             Character* sc=item.context->person.getCharacter();
             CharMovement* sm=sc?sc->getMovement():NULL;
-            if(item.resetFloor && sc)
+            if(item.resetFloor && sc && sc->inSomething==IN_NOTHING)
             {
                 sc->notifyIndoors(hand());
                 if(sm) sm->_setPositionAndTeleport(item.resetPos,0);
@@ -6273,8 +6302,10 @@ namespace
 
     bool ResolveDeckGround(NativeDeckCharacter::Context& c,CharMovement* m,bool mainThread)
     {
-        if(!NativeDeckCharacter::coherentGround || !m || !c.character || m->havokCharacter!=c.character || !FollowEligible(c.person.getCharacter()) ||
+        if(!NativeDeckCharacter::coherentGround || !m || !c.character || m->havokCharacter!=c.character ||
             !c.liveShiftVerified || !c.deck.sourceReady() || !c.proxy) return false;
+        Character* person=c.person.getCharacter();
+        if(!person || person->inSomething!=IN_NOTHING || !FollowEligible(person)) return false;
         const Vector h=NativeDeckProbe::Value(NativeDeckProbe::At<TransientSeeds::Point4>(&c.character->position,0))*10.0;
         if(h.y-m->pos.y>12.0 && RecoverDeckEdge(c,m,h,mainThread)) return true;
         if(c.character->currentFace==~0U || !c.proxy->validateFaceKey(c.character->currentFace)) return false;
@@ -6363,6 +6394,7 @@ namespace
             AppendRebaseableDeckTask(out,lek.stuff[i],ship,goal,false,nativeBase);
     }
 
+#include "DeckCrewBedPose.inc"
     struct LiveStateSnapshot
     {
         DeckTranslation::Snapshot<HavokCharacter> native;
@@ -6374,11 +6406,11 @@ namespace
         std::vector<float> repulsion[2];
         bool rigidCaptured,hasStatePos;
         std::vector<Tasker*> taskPointers; std::vector<Ogre::Vector3> locations;
-        std::vector<DeckChildMotion::TaskPoseState> bedTaskPoses;
+        std::vector<CrewBedPose> bedTaskPoses;
         std::vector<float> histories[2];
         void* traces[2]; NativeAlignedStorage::Buffer<0x80> traceBytes[2];
         explicit LiveStateSnapshot(CharMovement* m) : native(*m->havokCharacter),movement(m),ownerChar(NULL),ai(NULL),tasks(NULL),rigidCaptured(false),hasStatePos(false) {}
-        size_t capacityBytes() const { return native.capacityBytes()+taskPointers.capacity()*sizeof(Tasker*)+locations.capacity()*sizeof(Ogre::Vector3)+bedTaskPoses.capacity()*sizeof(DeckChildMotion::TaskPoseState); }
+        size_t capacityBytes() const { return native.capacityBytes()+taskPointers.capacity()*sizeof(Tasker*)+locations.capacity()*sizeof(Ogre::Vector3)+bedTaskPoses.capacity()*sizeof(CrewBedPose); }
         void capture(Character* ch,AI* a,AITaskSytem* t,const std::vector<Tasker*>& liveTasks,bool rigid=false,Building* ship=NULL,intptr_t nativeBase=0)
         {
             native.capture(); ownerChar=ch; ai=a;tasks=t;
@@ -6406,7 +6438,7 @@ namespace
                 {
                     DeckChildMotion::TaskPoseState ps;
                     if(DeckChildMotion::CaptureTaskBedPose(taskPointers[i],ps))
-                        bedTaskPoses.push_back(ps);
+                        bedTaskPoses.push_back(CrewBedPose(taskPointers[i],ps));
                 }
             }
             for(int i=0;i<2;++i)
@@ -6430,7 +6462,7 @@ namespace
                 movement->combatMover.flockFilterZ.mHistoryBufferX.assign(repulsion[1].begin(),repulsion[1].end());
             }
             for(size_t i=0;i<taskPointers.size();++i) taskPointers[i]->setLocation(locations[i]);
-            for(size_t i=0;i<bedTaskPoses.size();++i) DeckChildMotion::RestoreTaskBedPose(bedTaskPoses[i]);
+            for(size_t i=0;i<bedTaskPoses.size();++i) bedTaskPoses[i].restore();
             if(ai) ai->centerOfMovement=center; if(tasks) tasks->pos=aiPosition;
             if(ownerChar) ownerChar->pos=personPos;
             if(hasStatePos && ai && ai->state && ReadableSpan(ai->state,0xD4))
@@ -6447,6 +6479,7 @@ namespace
     };
     NativePlatformMotion::Snapshot g_deckCollisionScratch;
     std::vector<Tasker*> g_deckTaskScratch;
+    std::vector<CrewBedPose*> g_deckBedTasks;
     struct TaskProjection
     {
         TargetKey subject;
@@ -6472,6 +6505,14 @@ namespace
         TargetKey usageOwner;
         bool completeUsage,localMotion;
         size_t localStart,angleStart;
+        // A retained slot is private to this capture. Optional payloads are
+        // consumed only under their reset flags, and recaptured before use.
+        void resetCapture()
+        {
+            parentNodeMoves=hasDoorCache=hasTurretAim=completeUsage=localMotion=false;
+            usageStart=usageCount=localStart=angleStart=0;
+            usageOwner=TargetKey();
+        }
         DeckWorldChildStep() : building(NULL),node(NULL),parentNodeMoves(false),hasDoorCache(false),hasTurretAim(false),
             oldNode(Ogre::Vector3::ZERO),nextNode(Ogre::Vector3::ZERO),
             oldMarker(Ogre::Vector3::ZERO),nextMarker(Ogre::Vector3::ZERO),
@@ -6699,6 +6740,8 @@ namespace
         }
     }
 
+#include "DeckOccupantRuntime.inc"
+
     struct DeckWorldStep
     {
         typedef DeckWorldChildStep ChildStep;
@@ -6810,7 +6853,9 @@ namespace
                 DeckReadBatch::Scope reads(g_flightCosts.reads,g_deckChildPhysicalEpoch,g_usageNodeCacheEpoch,true);
                 CaptureDeckMounts(b,childBuildings,root->api.base,curChildEpoch,curUsageEpoch);
             }
-            children.clear();
+            children.resize(childBuildings.size());
+            size_t capturedCount=0;
+            g_occupiedDeckSites.clear();
             g_deckWorldUsageNodes.clear();
             g_deckWorldLights.clear();
             if(!deferVisualAndGrid)
@@ -6841,8 +6886,9 @@ namespace
             {
                 Building* cb=childBuildings[ci];
                 if(!cb) continue;
-                Ogre::SceneNode* cnode=(cb->rootNode && cb->rootNode->getCreator()==sceneManager)?cb->rootNode:NULL;
-                ChildStep cs;
+                Ogre::SceneNode* cnode=(!deferVisualAndGrid && cb->rootNode && cb->rootNode->getCreator()==sceneManager)?cb->rootNode:NULL;
+                ChildStep& cs=children[capturedCount++];
+                cs.resetCapture();
                 cs.building=cb;cs.node=cnode;
                 cs.oldPos=PositionOf(cb);
                 cs.nextPos=transform.point(cs.oldPos);
@@ -6911,8 +6957,9 @@ namespace
                 }
                 if(cb->getBuildingClass()==BCTYPE_TURRET && ReadableSpan(cb,0x4B8))
                     cs.hasTurretAim=DeckChildMotion::CaptureTurretAim(cb,cs.turretAim);
-                children.push_back(cs);
+                CollectOccupiedSite(cb);
             }
+            children.resize(capturedCount);
             owner->deck.capturePose(oldNavPose);
             const Ogre::Quaternion difference=nextRotation*owner->initialPlatformRotation.Inverse();
             const Ogre::Vector3 forward=difference*Ogre::Vector3::UNIT_Z;
@@ -6950,11 +6997,12 @@ namespace
             for(size_t i=0;i<g_deckTaskScratch.size();++i)
             {
                 Tasker* task=g_deckTaskScratch[i];
-                if(IsDeckBedTask(task,building,owner->api.base))
+                // Only poses backed by a rollback snapshot can be written.
+                if(CrewBedPose* saved=FindCrewBed(g_deckBedTasks,task))
                 {
-                    DeckChildMotion::TaskPoseState ps;
-                    if(DeckChildMotion::CaptureTaskBedPose(task,ps))
+                    if(IsDeckBedTask(task,building,owner->api.base) && saved->unchanged())
                     {
+                        const DeckChildMotion::TaskPoseState& ps=saved->before;
                         const Vector bedBefore=DeckLocalMotion::load(ps.position);
                         Vector bedAfter=transform.point(bedBefore);
                         if(deferVisualAndGrid)
@@ -6962,9 +7010,9 @@ namespace
                             // Distinct tag (+0xA4) so it never collides with Tasker::location in g_localMotion.tasks.
                             bedAfter=g_localMotion.tasks.add(localFrame,TargetKey(task->subject),
                                 reinterpret_cast<size_t>(task)+DeckChildMotion::TASK_BED_POS_OFFSET,
-                                DeckLocalMotion::TASK_POINT,bedBefore,bedAfter);
+                                DeckLocalMotion::OCCUPIED_POSE,bedBefore,bedAfter);
                         }
-                        DeckChildMotion::ApplyTaskBedPose(ps,transform,turning,deferVisualAndGrid?&bedAfter:NULL);
+                        saved->publish(transform,turning,deferVisualAndGrid?&bedAfter:NULL);
                         static unsigned int s_bedShiftSamples=0;
                         if(++s_bedShiftSamples<=4 || !(s_bedShiftSamples&(s_bedShiftSamples-1)))
                         {
@@ -6993,6 +7041,8 @@ namespace
                 else transform.raw(&p,true);
                 task->setLocation(p);
             }
+            ShiftUnlistedOccupants(owner->api.base,transform,turning,localFrame,g_localMotion.tasks,
+                deferVisualAndGrid,g_deckTaskScratch);
             finishCommit();
         }
         void finishCommit()
@@ -7097,6 +7147,7 @@ namespace
         void restore()
         {
             bool restored=true;
+            try { RestoreUnlistedOccupants(owner->api.base); } catch(...) { restored=false; }
             try { collision.restore(); } catch(...) { restored=false; }
             try { if(turning) owner->deck.setPose(oldNavPose);else owner->deck.translate(oldOrigin-owner->deck.origin()); } catch(...) { restored=false; }
             owner->platformPosition=oldPosition;owner->platformRotation=oldRotation;owner->shifts=oldShifts;g_session=oldSession;
@@ -7880,7 +7931,7 @@ namespace
     void ClearDeckStepCache(HavokCharacter* h)
     {
         if(h) g_deckStepCache.erase(h);
-        else { g_deckStepCache.clear(); g_deckStepMembers.clear(); g_deckSteps.clear(); g_deckTaskScratch.clear(); }
+        else { g_deckStepCache.clear(); g_deckStepMembers.clear(); g_deckSteps.clear(); g_deckTaskScratch.clear();g_deckBedTasks.clear(); }
     }
 
     void ReleaseDeckMotionScratch()
@@ -7889,8 +7940,8 @@ namespace
         ResetDriverInput();ResetTerrainFollowRuntime(false);g_freeFlight.stop();g_yaw.stop();g_cruiseClock.reset();g_cruiseStamp.QuadPart=0;
         ClearDeckStepCache();ClearFlightTerrain();
         g_stepChildScratch.clear();g_visualChildScratch.clear();g_flightCosts=FlightCosts();
-        g_localMotion.clear();g_supportWorld.clear();g_taskProjections.clear();
-        g_deckWorldChildren.clear();g_deckWorldUsageNodes.clear();g_deckWorldLocationNodes.clear();g_cachedDeckLocationNodes.clear();g_mountGaps.clear();
+        g_approachOwners.clear();g_localMotion.clear();g_supportWorld.clear();g_taskProjections.clear();
+        g_occupiedDeckSites.clear();g_deckWorldChildren.clear();g_deckWorldUsageNodes.clear();g_deckWorldLocationNodes.clear();g_cachedDeckLocationNodes.clear();g_mountGaps.clear();
         g_deckMovedNodesIndex.clear();g_visualParentMoves.clear();g_visualParentRoot=NULL;g_visualParentScene=NULL;g_visualParentEpoch=-1;
         g_visualDetachedLights.clear();g_stepDetachedLights.clear();g_deckWorldLights.clear();
         g_validatedUsageNodes.clear();g_validatedUsageArrays.clear();
@@ -8184,7 +8235,7 @@ namespace
                    DeckChildGeneration(),owner->shared->navChildFingerprint,GetTickCount()) ||
                std::find(members.begin(),members.end(),required)==members.end()))
                 throw std::runtime_error("passenger changed after rollback");
-            g_deckSteps.clear(); g_deckSteps.reserve(members.size()); g_deckTaskScratch.clear();
+            g_deckSteps.clear(); g_deckSteps.reserve(members.size()); g_deckTaskScratch.clear();g_deckBedTasks.clear();
             g_deckStepPerformance.people=members.size(); g_deckStepPerformance.edges=g_deckStepPerformance.snapshotBytes=0;
             for(size_t i=0;i<members.size();++i)
             {
@@ -8212,6 +8263,9 @@ namespace
                     }
                     cached->capture(world); g_deckSteps.push_back(cached.get());
                     g_deckTaskScratch.insert(g_deckTaskScratch.end(),cached->locations.begin(),cached->locations.end());
+                    std::vector<CrewBedPose>& poses=cached->snapshot->bedTaskPoses;
+                    for(size_t j=0;j<poses.size();++j)
+                        g_deckBedTasks.push_back(&poses[j]);
                 }
                 catch(const std::exception& e)
                 {
@@ -8221,6 +8275,7 @@ namespace
             }
             g_deckStepPerformance.people=g_deckSteps.size();
             DeckGroup::UniquePointers(g_deckTaskScratch);
+            std::sort(g_deckBedTasks.begin(),g_deckBedTasks.end(),CrewBedOrder());
             LARGE_INTEGER crewEnd;QueryPerformanceCounter(&crewEnd);
             g_flightCosts.crewCapture.add(crewEnd.QuadPart-crewStart.QuadPart);
             g_taskProjections.clear();
@@ -8290,6 +8345,23 @@ namespace
             g_cruiseClock.bow.committed(g_interactionVoyage,world.oldShifts);
             g_localMotion.heading.publish();
             g_localMotion.bodyPoints.publish(world.bodyRenderFrame);
+            if(!g_occupiedDeckSites.empty())
+            {
+                static unsigned int samples[3]={0,0,0};
+                for(size_t k=0;k<g_occupiedDeckSites.size();++k)
+                {
+                    const OccupiedDeckSite& site=g_occupiedDeckSites[k];
+                    if(!site.written) continue;
+                    const int kind=site.kind==BF_CAGE?2:(site.kind==BF_SKELETON_BED?1:0);
+                    const unsigned int n=++samples[kind];
+                    if(n<=4 || !(n&(n-1)))
+                    {
+                        std::ostringstream ev;ev<<"DECK_OCCUPANT_SHIFTED kind="<<(kind==2?"cage":kind?"repair":"bed")
+                            <<" count="<<n<<" site="<<site.siteHandle.index<<" turning="<<world.turning;
+                        Record(ev.str());
+                    }
+                }
+            }
             if(world.turning) g_localMotion.bodyAngles.publish();
             PublishDeckMounts();
             // The substep still owns the native physics gate. Avoid a separate
@@ -9809,15 +9881,15 @@ namespace
         boost::shared_ptr<NativeDeckCharacter::Context> privateDeck=NativeDeckCharacter::registry.get();
         if(state==g_spatial.end() || (state->second.dirty && !(privateDeck && privateDeck->shifts) && !protectedMove))
             return EmptyDeckSave("unsynchronized_platform_without_verified_passenger_hold");
-        InstanceID* instance=b->getInstanceID();
-        if(!instance || instance->uid.empty()) return EmptyDeckSave("persistent_platform_identity_missing");
+        const std::string liveKey=VehicleUID(b);
+        if(liveKey.empty()) return EmptyDeckSave("platform_identity_missing");
         if(OwnVehicle(b))
         {
             ZoneMap* home=ou->zoneMgr?ou->zoneMgr->getZoneMapFromBuildingHandle(b->getHandle()):NULL;
             if(home) { s.homeX=home->coordinates.x; s.homeZ=home->coordinates.y; }
             TrackShipTown(b,PlayerShipTown(b),true);
         }
-        s.platform=SaveIdentity(g_target); s.instanceID=instance->uid; s.templateID=TemplateID(b); s.position=PositionOf(b);
+        s.platform=SaveIdentity(g_target); s.instanceID=liveKey; s.templateID=TemplateID(b); s.position=PositionOf(b);
         const Ogre::Quaternion q=b->getOrientation(); s.w=q.w; s.x=q.x; s.y=q.y; s.z=q.z;
         const std::vector<hand> candidates=LoadedPlayerCharacters();
         size_t reconciled=0,unresolved=0;
@@ -9973,7 +10045,7 @@ namespace
     }
 
     bool WriteDeckSave(const DeckSave::Snapshot& snapshot)
-    { return WriteDeckBytes(DECK_SAVE_FILE,DeckSave::Encode(snapshot)); }
+    { return DeckSave::CanPublish(snapshot) && WriteDeckBytes(DECK_SAVE_FILE,DeckSave::Encode(snapshot)); }
 
     bool ReadDeckBytes(const std::wstring& path,std::string& bytes,std::string& reason)
     {
@@ -10164,8 +10236,13 @@ namespace
                 if(!g_driveMemoryUID.empty() && liveSnapshot.instanceID==g_driveMemoryUID && g_driveMemory.valid())
                 { liveSnapshot.drive=g_driveMemory;liveSnapshot.hasDrive=true; }
             }
+            // The first native save assigns the ID between this point and
+            // CommitShipHook. Stage an empty record so stale metadata cannot leak.
+            if(DeckSave::LiveHull(liveSnapshot.instanceID)) ResolveLiveHull(liveSnapshot);
             const DeckSave::Snapshot& snapshot=liveSnapshot;
-            if(!WriteDeckSave(snapshot))
+            const DeckSave::Snapshot empty;
+            const bool waitForID=DeckSave::LiveHull(snapshot.instanceID);
+            if(!WriteDeckSave(waitForID?empty:snapshot))
             {
                 // Never let an older metadata record silently travel with a new
                 // save if creating the replacement failed.
@@ -10176,7 +10253,7 @@ namespace
             else
             {
                 prepared=true; savedPeople=snapshot.people.size(); present=snapshot.present;
-                try { WriteDeckCargo(docked,snapshot); } catch(...) { Record("DECK_CARGO_SAVE unavailable=1"); }
+                try { WriteDeckCargo(docked,waitForID?empty:snapshot); } catch(...) { Record("DECK_CARGO_SAVE unavailable=1"); }
                 std::ostringstream event; event<<"DECK_SAVE_PREPARED slot="<<name<<" present="<<snapshot.present
                     <<" passengers="<<snapshot.people.size()<<" seeds="<<snapshot.seeds.size()
                     <<" buildings="<<snapshot.buildings.size()<<" captureReason="<<g_saveCaptureReason; Record(event.str());
@@ -10200,6 +10277,11 @@ namespace
         ZoneCommitScope zoneCommit(prepared && present && !g_loadRecoveryPending &&
             VehicleCatalog::Drivable(liveSnapshot.templateID)?&liveSnapshot:NULL);
         const int result=g_saveGameOriginal(self,location,name);
+        if(present && DeckSave::LiveHull(liveSnapshot.instanceID))
+        {
+            present=false;
+            Record("DECK_FIRST_SAVE_UNRESOLVED no runtime key written");
+        }
         if(result==0) g_roomLoad.begin(false);
         std::ostringstream event; event<<"DECK_NATIVE_SAVE_RETURN result="<<result<<" slot="<<name; Record(event.str());
         if(result==0 && prepared)
@@ -10551,7 +10633,7 @@ namespace
     {
         TargetKey host,former,current;
     };
-    GunRekey g_gunRekeys[SkyGunDeck::SocketCount];
+    GunRekey g_gunRekeys[SkyBattery::End];
 
     void UsageNodeValidateHook(UsageNode* self);
     extern bool g_usageNodeHooksReady;
@@ -11515,7 +11597,7 @@ namespace
         {
             double minimum=0;
             if(FlightDeckMinimumRoot(b,minimum))
-                profile.push_back(VehicleTerrainFollow::ProfileSample(0.0,minimum+deckOffset-LandingGeometry::FLOOR_GAP));
+                profile.push_back(VehicleTerrainFollow::ProfileSample(0.0,VehicleDeckTerrain::SkyPeakFromMinimum(minimum)));
         }
 
         const double hullStart=skyFortress?-480.0:0.0;
@@ -11607,7 +11689,8 @@ namespace
                         for(size_t si=0;si<profile.size();++si) if(profile[si].terrainY>maxTerrain) maxTerrain=profile[si].terrainY;
                         std::ostringstream ev;
                         ev<<"VEHICLE_TERRAIN_FOLLOW action="<<plan.action<<" targetRootY="<<plan.targetRootY
-                          <<" maxTerrain="<<maxTerrain<<" rate="<<plan.verticalRate
+                          <<" maxTerrain="<<maxTerrain<<" rootY="<<pin.rootY<<" deckGoal="<<pin.targetDeckAGL
+                          <<" actualSpeed="<<pin.currentSpeed<<" rate="<<plan.verticalRate
                           <<" speed="<<plan.advisedSpeed<<" throttled="<<(plan.speedThrottled?1:0)
                           <<" climbLoad="<<plan.climbLoad;
                         Record(ev.str());
@@ -11622,6 +11705,7 @@ namespace
         }
     }
 #include "VehicleStationRuntime.inc"
+    volatile LONG g_batteryTurns=0;
 #include "DeckWorkRuntime.inc"
 #include "DeckCrewRescue.inc"
 #include "VehicleDashboardRuntime.inc"
@@ -12322,7 +12406,7 @@ namespace
         g_window = gui->createWidget<MyGUI::Window>("Kenshi_WindowCX",
             view.width - width - 20, 20, width, height, MyGUI::Align::Default,
             "Window", "FloatingBaseMovementLabWindow");
-        g_window->setCaption(MyGUI::UString(L"悬浮基地 · 移动控制 0.0.46.224"));
+        g_window->setCaption(MyGUI::UString(L"悬浮基地 · 移动控制 0.0.46.239"));
         g_window->setMinSize(width, height);
         g_window->setMaxSize(width, height);
         MyGUI::Widget* client = g_window->getClientWidget();
@@ -12369,7 +12453,7 @@ namespace
         const int auditHeight=view.height>700?600:view.height-40;
         g_auditWindow=gui->createWidget<MyGUI::Window>("Kenshi_WindowCX",20,20,auditWidth,auditHeight,
             MyGUI::Align::Default,"Window","FloatingBasePassengerAuditWindow");
-        g_auditWindow->setCaption(MyGUI::UString(L"乘员检查 · 0.0.46.224"));
+        g_auditWindow->setCaption(MyGUI::UString(L"乘员检查 · 0.0.46.239"));
         g_auditWindow->setMinSize(auditWidth,auditHeight); g_auditWindow->setMaxSize(auditWidth,auditHeight);
         MyGUI::Widget* auditClient=g_auditWindow->getClientWidget();
         MyGUI::EditBox* auditBody=auditClient->createWidgetReal<MyGUI::EditBox>("Kenshi_WordWrapEmpty",
@@ -12634,6 +12718,7 @@ namespace
 #include "VehicleDrivingInstall.inc"
 #include "VehicleWaterPumpRuntime.inc"
 #include "VehicleBatteryRuntime.inc"
+#include "SkyBatteryRuntime.inc"
 #include "VehicleLevelRuntime.inc"
 #include "TownLoadGuardRuntime.inc"
 #include "DeckUsageNodeRuntime.inc"
@@ -13179,7 +13264,7 @@ __declspec(dllexport) void startPlugin()
     RotateLogIfLarge();
     NativePlatformMotion::ReadableCallback()=DeckCaptureSpan;
     NativeDeckCharacter::releaseMotionScratch=ReleaseDeckMotionScratch;
-    Record("FloatingBaseMovementLab 0.0.46.224 loaded; shared multiplayer deck navigation, unlimited automatic membership and empty deck; XYZ live translation with atomic group rollback and native locomotion; native preflight required.");
+    Record("FloatingBaseMovementLab 0.0.46.239 loaded; shared multiplayer deck navigation, unlimited automatic membership and empty deck; XYZ live translation with atomic group rollback and native locomotion; native preflight required.");
     const intptr_t titleAddress = ResolveGameMethod(&TitleScreen::_CONSTRUCTOR, "TitleScreen constructor");
     const intptr_t resetAddress = ResolveGameMethod(&PlayerInterface::clearAndReset, "PlayerInterface reset");
     const intptr_t createAddress = ResolveGameMethod(&Building::_NV_createPhysical, "Building createPhysical");
@@ -13236,6 +13321,15 @@ __declspec(dllexport) void startPlugin()
         MatchesCode(usageBase+0x357CA0,0x29A,0x837D91F7U) &&
         MatchesCode(usageBase+0x348280,0x28,0x4C33AE39U);
     Record(g_taskBedPoseReady?"DECK_TASK_BED_POSE_READY bed=1 cage=1":"DECK_TASK_BED_POSE_DISABLED native signature mismatch");
+    static_assert(offsetof(Character,inSomething)==0x2F8 && offsetof(Character,inWhat)==0x300 &&
+        offsetof(UseableStuff,currentOperators)==0x3D0 && offsetof(Building,specialFunction)==0x158,
+        "verified occupant layout");
+    g_occupantPoseReady=g_taskBedPoseReady &&
+        MatchesCode(usageBase+0x28C8B0,0x21,0x9A2200F7U) &&
+        MatchesCode(usageBase+0x50BB90,5,0xE204A372U) &&
+        MatchesCode(usageBase+0x32E2B0,0xB5,0x9199BFDDU) &&
+        MatchesCode(usageBase+0x3305C0,0x152,0x10497F6FU);
+    Record(g_occupantPoseReady?"DECK_OCCUPANT_POSE_READY":"DECK_OCCUPANT_POSE_DISABLED native signature mismatch");
     InstallDeckUsageNodeHooks(usageBase);
     if(g_vehicleLevelReady)
     {
@@ -13247,6 +13341,7 @@ __declspec(dllexport) void startPlugin()
     InstallVehicleBatteryHook();
     NativeTerrainQuery::Install(MatchesCode,ReadableSpan,Record);
     ShipCombat::Install(usageBase);
+    BatteryHooks::Install(usageBase);
     InstallFloorHeightGuard(usageBase);
     if (KenshiLib::SUCCESS != KenshiLib::AddHook(titleAddress, TitleHook, &g_titleOriginal))
     { Record("Could not hook title screen; UI unavailable."); return; }

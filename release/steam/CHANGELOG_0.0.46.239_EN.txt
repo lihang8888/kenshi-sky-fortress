@@ -1,0 +1,9 @@
+Sky Fortress | RE_Kenshi 0.0.46.239
+
+- Added six-barrel ball turrets with free placement, omnidirectional aiming, and dynamic lighting.
+- Improved cockpit UI and altitude controls.
+- Improved terrain following, reducing unnecessary climbs and flight stuttering.
+- Optimized onboard building synchronization to reduce CPU and memory usage.
+- Fixed an issue where newly built airships appeared as empty platforms.
+- Improved in-flight synchronization for beds, repair beds, and cages.
+- Fixed various construction, turret, and stability issues.

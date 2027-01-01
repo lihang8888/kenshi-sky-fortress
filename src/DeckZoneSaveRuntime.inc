@@ -1,13 +1,13 @@
 ﻿// SPDX-License-Identifier: GPL-3.0-or-later
 // Called synchronously after saveActiveZoneStates and quick.save, before the
 // native worker receives copy requests. Never open a user slot for writing.
-    __declspec(thread) const DeckSave::Snapshot* g_zoneCommit=NULL;
+    __declspec(thread) DeckSave::Snapshot* g_zoneCommit=NULL;
     bool (*g_commitOriginal)(SaveFileSystem*,const std::string&)=NULL;
     void* g_commitCaller=NULL;
     struct ZoneCommitScope
     {
-        const DeckSave::Snapshot* prior;
-        ZoneCommitScope(const DeckSave::Snapshot* p):prior(g_zoneCommit) { g_zoneCommit=p; }
+        DeckSave::Snapshot* prior;
+        ZoneCommitScope(DeckSave::Snapshot* p):prior(g_zoneCommit) { g_zoneCommit=p; }
         ~ZoneCommitScope() { g_zoneCommit=prior; }
     };
 
@@ -18,11 +18,27 @@
     ShipBuildingWriter g_shipBuildingWriter=NULL;
     PlayerInterface** g_savePlayerSlot=NULL;
 
+    bool ResolveLiveHull(DeckSave::Snapshot& s)
+    {
+        Building* host=SavedHandle(s.platform).getBuilding();
+        if(!OwnVehicle(host) || VehicleUID(host)!=s.instanceID) return false;
+        const Ogre::Quaternion q=host->getOrientation();
+        return DeckSave::ResolveFirstSave(s,SaveIdentity(host->getHandle()),TemplateID(host),
+            PersistentUID(host),PositionOf(host),q.w,q.x,q.y,q.z);
+    }
+
+    std::string SavedDeckLookup(const DeckSave::Snapshot& s)
+    {
+        Building* host=SavedHandle(s.platform).getBuilding();
+        if(host && PersistentUID(host)==s.instanceID) return VehicleUID(host);
+        return s.instanceID;
+    }
+
     bool SavedDeckParent(Building* b,const DeckSave::Snapshot& snapshot)
     {
         const hand h=b->getHandle();
         if(DeckSave::Same(SaveIdentity(h),snapshot.platform)) return true;
-        const std::map<std::string,std::vector<hand> >::const_iterator it=g_deckChildHandles.find(snapshot.instanceID);
+        const std::map<std::string,std::vector<hand> >::const_iterator it=g_deckChildHandles.find(SavedDeckLookup(snapshot));
         if(it==g_deckChildHandles.end()) return false;
         for(size_t i=0;i<it->second.size();++i)
             if(TargetKey(it->second[i])==TargetKey(h)) return true;
@@ -96,7 +112,7 @@
         DeckSave::BuildingIndex known;
         for(size_t i=0;i<s.buildings.size();++i) known.add(s.buildings[i]);
         Building* host=SavedHandle(s.platform).getBuilding();
-        if(!OwnVehicle(host) || VehicleUID(host)!=s.instanceID) return;
+        if(!OwnVehicle(host) || PersistentUID(host)!=s.instanceID) return;
         const Ogre::Quaternion pose=host->getOrientation();
         if(!DeckSave::PoseMatches(s,PositionOf(host),pose.w,pose.x,pose.y,pose.z)) return;
         const Ogre::Quaternion inv=pose.Inverse();
@@ -171,7 +187,7 @@
         bool allParsed=true;
         audit.tracked.push_back(s.platform);
         for(size_t j=0;j<s.buildings.size();++j) audit.tracked.push_back(s.buildings[j].identity);
-        const std::map<std::string,std::vector<hand> >::const_iterator children=g_deckChildHandles.find(s.instanceID);
+        const std::map<std::string,std::vector<hand> >::const_iterator children=g_deckChildHandles.find(SavedDeckLookup(s));
         if(children!=g_deckChildHandles.end())
         {
             for(size_t j=0;j<children->second.size();++j)
@@ -343,7 +359,21 @@
     {
         if(_ReturnAddress()==g_commitCaller && fs && g_zoneCommit)
         {
-            try { SyncSavedShip(fs,*g_zoneCommit); }
+            try
+            {
+                if(DeckSave::LiveHull(g_zoneCommit->instanceID))
+                {
+                    DeckSave::Snapshot first=*g_zoneCommit,checked;
+                    if(ResolveLiveHull(first) && DeckSave::Decode(DeckSave::Encode(first),checked) && WriteDeckSave(first))
+                    {
+                        g_zoneCommit->instanceID=first.instanceID;
+                        Record("DECK_FIRST_SAVE_BOUND uid="+first.instanceID);
+                        try { WriteDeckCargo(SavedHandle(first.platform).getBuilding(),first); }
+                        catch(...) { Record("DECK_CARGO_SAVE unavailable=1"); }
+                    }
+                }
+                if(DeckSave::CanPublish(*g_zoneCommit)) SyncSavedShip(fs,*g_zoneCommit);
+            }
             catch(...)
             { Record("DECK_ZONE_UNVERIFIED: unknown layout, ambiguous identity, budget or staging failure; native save continues."); }
         }

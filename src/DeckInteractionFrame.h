@@ -10,6 +10,53 @@ namespace DeckInteractionFrame
     using DeckRigid::Transform;
     using DeckChildMotion::UsageNodeState;
 
+    // Only keep values, never native pointers. Match every slot and full
+    // handle before reuse, including non-contiguous indices and duplicates.
+    template<class Key,class Hash> class OwnerIndex
+    {
+        typedef std::pair<size_t,Key> Owner;
+        std::vector<Owner> order;
+        // One-based links, zero ends a chain. Reverse insertion preserves
+        // capture order even when multiple facilities share a hash bucket.
+        std::vector<size_t> heads,links;
+        bool valid;
+        size_t bucket(const Key& key) const { return Hash()(key)&(heads.size()-1); }
+    public:
+        OwnerIndex():valid(false) {}
+        void clear() { valid=false;order.clear();heads.clear();links.clear(); }
+        bool sync(const std::vector<Owner>& current)
+        {
+            if(valid && order==current) return false;
+            valid=false;
+            size_t capacity=8;
+            while(capacity<current.size()*2) capacity*=2;
+            heads.assign(capacity,0);
+            links.resize(current.size());
+            order=current;
+            for(size_t i=order.size();i>0;--i)
+            {
+                size_t& head=heads[bucket(order[i-1].second)];
+                links[i-1]=head;
+                head=i;
+            }
+            valid=true;
+            return true;
+        }
+        template<class Member,class Steps> void prepare(Member& member,const Steps& steps) const
+        {
+            if(!valid) return;
+            const Key& key=member.interactionSubject;
+            for(size_t it=heads[bucket(key)];it;it=links[it-1])
+            {
+                const Owner& owner=order[it-1];
+                if(!(owner.second==key)) continue;
+                if(member.approachSeen) { member.approach.prepared=false;return; }
+                member.approachSeen=true;
+                member.prepareApproach(steps[owner.first]);
+            }
+        }
+    };
+
     inline Vector point(const UsageNodeState& n)
     { return Vector(n.position[0],n.position[1],n.position[2]); }
     inline double gap(const Vector& a,const Vector& b)

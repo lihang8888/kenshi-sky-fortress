@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include "SkyGunDeckDimensions.h"
+#include "SkyBattery.h"
 #include <cmath>
 #include <cstdlib>
 #include <float.h>
@@ -42,6 +43,7 @@ namespace DeckPlacementSnap
     {
         using namespace SkyGunDeck;
         if(!FiniteDouble(x) || !FiniteDouble(y) || !FiniteDouble(z)) return -1;
+        if(y>0) return SkyBattery::find(x,y,z);
         const bool aft=z<0.0;
         // Preserve the original slot IDs. Bits 0, 1, 2 select starboard, aft and outboard.
         const double outboard=std::fabs(x)-Offset;
@@ -56,7 +58,7 @@ namespace DeckPlacementSnap
     // disappears. Match only horizontal coordinates against a live socket.
     inline bool GunCommitMatch(int slot,int liveSlot,double dx,double dz)
     {
-        return slot>=0 && slot<SkyGunDeck::SocketCount && liveSlot==slot && dx*dx+dz*dz<=0.25;
+        return slot>=0 && slot<SkyBattery::End && liveSlot==slot && dx*dx+dz*dz<=0.25;
     }
 
     // Positive X pitch points +Z down. Yaw the whole frame for the stern,
@@ -67,6 +69,12 @@ namespace DeckPlacementSnap
         explicit GunRotation(int slot)
         {
             using namespace SkyGunDeck;
+            if(SkyBattery::ball(slot))
+            {
+                const SkyBattery::Mount mount(slot);
+                const double half=.5*atan2(mount.dx,mount.dz);
+                w=cos(half);x=z=0;y=sin(half);return;
+            }
             const bool aft=(slot&2)!=0;
             w=aft?0:PitchCosHalf;x=aft?0:PitchSinHalf;
             y=aft?PitchCosHalf:0;z=aft?-PitchSinHalf:0;

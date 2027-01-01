@@ -31,15 +31,6 @@
     Building* GangwayShip() { return g_ramp.ship.getBuilding(); }
     unsigned long long GangwayGlobalNavFingerprint() { return g_ramp.lastGlobalNavFp; }
 
-    void GangwayVisualSnapshot(unsigned int& version, VehicleStairTower::Plan& outPlan, bool& visible, float& progress)
-    {
-        version = g_ramp.visualVersion;
-        visible = g_ramp.phase != RAMP_CLOSED && g_ramp.plan.valid;
-        progress = g_ramp.unfoldProgress;
-        if(visible) outPlan = g_ramp.plan;
-        else outPlan = VehicleStairTower::Plan();
-    }
-
     NavPathExistsFn ResolveNavPathExists()
     {
         static NavPathExistsFn cached = NULL;

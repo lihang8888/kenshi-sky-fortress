@@ -7,6 +7,14 @@ using namespace DeckOrientation;
 static void check(bool ok,const char* s) { if(!ok) throw std::runtime_error(s); }
 static void angles()
 {
+    BasisRotation shared;
+    const double values[]={0,.2,.2,.20000000000001,-.4,0,3.14,-3.14};
+    for(int k=0;k<8;++k)
+    {
+        const DeckRigid::Transform ref(Vector(),Vector(),values[k]);
+        const DeckRigid::Transform& actual=shared.get(values[k]);
+        check(actual.angle==ref.angle && actual.c==ref.c && actual.s==ref.s,"shared angle precision");
+    }
     Batch<int> batch;
     DeckLocalMotion::Scope<int> id;id.ship=1;id.voyage=12;
     unsigned char node[512]={};

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "VehicleTerrainFollow.h"
+#include "VehicleDeckTerrain.h"
 #include <cmath>
 #include <cstdio>
 #include <limits>
@@ -26,6 +27,24 @@ namespace
 int main()
 {
     int failures = 0;
+    {
+        using namespace VehicleTerrainFollow;
+        VehicleDeckTerrain::Envelope hull;
+        MovementControls::Vector root(0,284,0),ref;
+        failures+=Check(hull.beginSky(root,1,0,0,0,ref),"sky envelope");
+        ProfileInput in;
+        in.deckOffsetY=ref.y-root.y;in.rootY=root.y;in.targetDeckAGL=300;in.hullBottomOffsetY=-132;
+        in.nominalSpeed=in.previousAdvisedSpeed=in.currentSpeed=75;
+        ProfileSample sample(0,0);in.samples=&sample;in.sampleCount=1;
+        for(int peak=-100;peak<=300;++peak)
+        {
+            sample.terrainY=VehicleDeckTerrain::SkyPeakFromMinimum(hull.minimumRoot(peak));
+            failures+=Check(Near(sample.terrainY,peak),"profile ground round trip");
+            const Plan result=EvaluateProfile(in);
+            if(peak>=0 && peak<=10) failures+=Check(result.action==HOLD && !result.speedThrottled,"level flight false climb");
+            if(peak>=180) failures+=Check(result.action==CLIMB && result.speedThrottled,"near cliff must slow");
+        }
+    }
     failures+=Check(Near(VehicleTerrainFollow::SkyStation(4,2000,75),1275) &&
         Near(VehicleTerrainFollow::SkyLead(4,2000,75),675) && Near(VehicleTerrainFollow::SkyLateral(-2),-500) &&
         Near(VehicleTerrainFollow::SkyLateral(2),500) && Near(VehicleTerrainFollow::SkyStation(2,33,75),633),"full_sky_bow");
@@ -230,6 +249,30 @@ int main()
         failures += Check(VehicleTerrainFollow::VoyageEtaSeconds(9999999.0, 1.0) == 2000000, "eta_clamped");
     }
 
+    // Recreate the low-altitude plateau from the 232 flight log.
+    {
+        using namespace VehicleTerrainFollow;
+        ProfileSample peak(0,1031);
+        ProfileInput in;
+        in.rootY=1198;in.hullBottomOffsetY=-132;in.deckOffsetY=16;in.targetDeckAGL=160;
+        in.nominalSpeed=75;in.currentSpeed=in.previousAdvisedSpeed=6;
+        in.samples=&peak;in.sampleCount=1;
+        for(int offset=-5;offset<6;++offset)
+        {
+            in.rootY=1198+offset;
+            Plan p=EvaluateProfile(in);
+            failures+=Check(p.action==CLIMB && p.targetRootY>=1204 && p.speedThrottled,"rise out of speed hold");
+        }
+        in.rootY=1204;
+        for(int i=0;i<24;++i)
+        {
+            Plan p=EvaluateProfile(in);
+            failures+=Check(p.action==HOLD && p.advisedSpeed>=in.previousAdvisedSpeed,"no chatter at release");
+            in.previousAdvisedSpeed=p.advisedSpeed;
+        }
+        failures+=Check(in.previousAdvisedSpeed>74.5,"recover cruise speed");
+        std::puts("PASS 233 flat ground, 401 exact terrain heights, close cliff and low altitude speed recovery");
+    }
     // 11. EvaluateProfile dense sampling catches old 295u blind-spot spike, smooths speed, holds descent, reports climbLoad
     {
         std::vector<VehicleTerrainFollow::ProfileSample> samples;

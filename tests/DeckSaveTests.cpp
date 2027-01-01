@@ -27,6 +27,33 @@ int main()
         Snapshot out;
         const std::string encoded=Encode(s);
         Check(Decode(encoded,out) && out.people.size()==1 && out.instanceID==s.instanceID && out.platform.serial==s.platform.serial,"snapshot preserves full identity and arbitrary UTF-8 ID bytes");
+        {
+            Snapshot first=s;
+            first.instanceID=LiveHullKey(first.platform);
+            Identity other=first.platform; ++other.containerSerial;
+            const std::string native="184-zone37.34-INGAME";
+            Check(SameLandingHull(first.instanceID,first.instanceID,s.platform,false,"") &&
+                SameLandingHull(first.instanceID,first.instanceID,s.platform,false,native) &&
+                !SameLandingHull(first.instanceID,first.instanceID,other,true,native) &&
+                !SameLandingHull(first.instanceID,native,s.platform,true,native) &&
+                SameLandingHull(native,native,s.platform,true,native) &&
+                !SameLandingHull(native,native,s.platform,false,native) &&
+                !SameLandingHull(native,native,s.platform,true,"wrong") &&
+                !SameLandingHull("","",s.platform,true,""),"landing identity across first save");
+            std::puts("PASS landing before and after native UID assignment, reject stale hulls");
+            Check(!CanPublish(first) && LiveHull(first.instanceID) &&
+                LiveHullKey(other)!=first.instanceID,"unsaved host persisted or container collision");
+            other=first.platform; ++other.serial;
+            Check(!ResolveFirstSave(first,other,s.templateID,native,s.position,1,0,0,0) &&
+                !ResolveFirstSave(first,s.platform,"different",native,s.position,1,0,0,0) &&
+                !ResolveFirstSave(first,s.platform,s.templateID,"",s.position,1,0,0,0) &&
+                !ResolveFirstSave(first,s.platform,s.templateID,native,Vector(),1,0,0,0) &&
+                !CanPublish(first),"stale first save accepted");
+            Check(ResolveFirstSave(first,s.platform,s.templateID,native,s.position,1,0,0,0) &&
+                CanPublish(first) && Decode(Encode(first),out) && out.instanceID==native &&
+                out.people.size()==1 && out.seeds.size()==1,"first native save lost crew");
+            std::puts("PASS live ship identity before first save, reject stale handles and persist only native UID");
+        }
         Snapshot drive=s;drive.hasDrive=true;drive.drive.speed=75;drive.drive.agl=653.39;
         drive.drive.camera=1;drive.drive.target=true;drive.drive.follow=false;drive.drive.cockpit=true;
         Check(Decode(Encode(drive),out) && out.hasDrive && out.drive.speed==75 && out.drive.target && !out.drive.follow &&

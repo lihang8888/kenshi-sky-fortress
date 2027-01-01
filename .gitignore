@@ -4,6 +4,7 @@
 !/build/build_flat_deck_model.py
 !/build/build_free_build_mod.py
 !/build/build_sky_hull_mesh.py
+!/build/build_ball_battery.py
 !/build/build_vehicle_records.py
 !/build/render_steam_preview.py
 !/build/sky_canvas.py

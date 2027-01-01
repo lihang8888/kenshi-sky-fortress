@@ -44,7 +44,7 @@
             NativeDeckCharacter::Scope scope(*member);
             validFace=member->proxy->validateFaceKey(h->currentFace);
         }
-        state.protectedState=m->movementMode!=MOVE_NORMAL || m->animationOverride || !c->isUsingTurret.isNull() ||
+        state.protectedState=c->inSomething!=IN_NOTHING || m->movementMode!=MOVE_NORMAL || m->animationOverride || !c->isUsingTurret.isNull() ||
             h->characterState==HavokCharacter::MANUAL || !member->liveShiftVerified || !member->proxy ||
             !validFace || !c->canTakePlayerOrdersAtThisTime();
         outChar=c; outMove=m; outAi=ai; outTasks=tasks; outRecv=receiver; outHavok=h;
@@ -98,12 +98,12 @@
     struct WorkSample
     {
         TargetKey goal,operating;
-        int state,units,output;
+        int state,units,output,batteryState;
         float progress;
-        WorkSample():state(-1),units(-1),output(-1),progress(-1) {}
+        WorkSample():state(-1),units(-1),output(-1),batteryState(-1),progress(-1) {}
         bool changed(const WorkSample& b) const
         {
-            return !(goal==b.goal) || !(operating==b.operating) || state!=b.state || units!=b.units || output!=b.output ||
+            return batteryState!=b.batteryState || !(goal==b.goal) || !(operating==b.operating) || state!=b.state || units!=b.units || output!=b.output ||
                 int(progress*10)!=int(b.progress*10);
         }
     };
@@ -183,6 +183,20 @@
                 if(dest.finite() && feet.finite()) gap=DeckInteractionFrame::gap(feet,dest);
                 if(s.state==3 && gap>=0 && gap<=4.0) s.state=4;
             }
+            TurretBuilding* battery=NULL;
+            if(s.operating.values[4])
+            {
+                Building* gun=c->isUsingTurret.getBuilding();
+                if(gun && gun->isPhysical() && !gun->isDestroyed() && gun->getBuildingClass()==BCTYPE_TURRET &&
+                   SkyBattery::record(TemplateID(gun)))
+                {
+                    battery=static_cast<TurretBuilding*>(gun);
+                    GunClassTurret* weapon=battery->gunClass;
+                    if(weapon && weapon->turretBuilding==battery)
+                        s.batteryState=(weapon->isOutOfPower()?1:0) | (weapon->active?2:0) |
+                            (battery->aimDistInDegrees>=0?4:0) | ((weapon->numShotsCurrent&15)*8);
+                }
+            }
             next[who]=s;
             const std::map<TargetKey,WorkSample>::const_iterator prev=last.find(who);
             if(prev!=last.end() && !s.changed(prev->second)) continue;
@@ -193,6 +207,16 @@
               <<" state="<<states[s.state]<<" building="<<s.goal.values[3]<<':'<<s.goal.values[4]
               <<" gap="<<gap<<" stock="<<s.units<<" progress="<<s.progress<<" output="<<s.output;
             if(s.operating.values[4]) ev<<" operatingGun="<<s.operating.values[3]<<':'<<s.operating.values[4];
+            if(battery)
+            {
+                ev<<" battery=1 totalTurns="<<g_batteryTurns<<" mounted="<<(battery->getMountedBuilding().getBuilding()==host)
+                  <<" parts="<<(battery->hingePart!=NULL)<<':'<<(battery->gunPart!=NULL)
+                  <<" aim="<<battery->aimTargetPos<<" error="<<battery->aimDistInDegrees;
+                if(s.batteryState>=0)
+                    ev<<" power="<<!(s.batteryState&1)<<" active="<<!!(s.batteryState&2)
+                      <<" ammo="<<battery->gunClass->numShotsCurrent<<'/'<<battery->gunClass->numShotsMax
+                      <<" origin="<<battery->gunClass->position;
+            }
             if(same && s.output>=0 && prev->second.output>=0) ev<<" outputDelta="<<s.output-prev->second.output;
             Record(ev.str());
         }
@@ -200,6 +224,28 @@
     }
 
 #include "DeckConstructionRuntime.inc"
+
+    typedef std::vector< std::pair<const NativeDeckCharacter::Context*,Vector> > WatchCrewPositions;
+    struct WatchNearbyCrew
+    {
+        const WatchCrewPositions& crew;
+        const NativeDeckCharacter::Context* self;
+        const Vector& here;
+        int count;
+        WatchNearbyCrew(const WatchCrewPositions& positions,const NativeDeckCharacter::Context* me,const Vector& pos)
+            :crew(positions),self(me),here(pos),count(0) {}
+        bool operator()()
+        {
+            count=0;
+            for(size_t i=0;i<crew.size();++i)
+            {
+                if(crew[i].first==self) continue;
+                const Vector d=crew[i].second-here;
+                if(d.dot(d)<=100.0) ++count;
+            }
+            return count>0;
+        }
+    };
 
     void UpdateCrewWorkWatchdogs(const DeckContext& owner,bool reset,float dt)
     {
@@ -216,7 +262,7 @@
         const DeckMembers members=NativeDeckCharacter::registry.all();
         try { construction.scan(host,members); }
         catch(...) { Record("DECK_BUILD_REVIEW unavailable=1"); }
-        std::vector< std::pair<const NativeDeckCharacter::Context*, Vector> > crewPos;
+        WatchCrewPositions crewPos;
         crewPos.reserve(members.size());
         for(size_t ci=0;ci<members.size();++ci)
         {
@@ -271,15 +317,7 @@
 
                 const Ogre::Vector3 mp=m->getPosition();
                 const Vector mpWorld(mp.x,mp.y,mp.z);
-                int nearbyPeers=0;
-                std::vector<Vector> peers;
-                for(size_t pi=0;pi<crewPos.size();++pi)
-                {
-                    if(crewPos[pi].first==member.get()) continue;
-                    peers.push_back(crewPos[pi].second);
-                    const Vector pd=crewPos[pi].second-mpWorld;
-                    if(pd.dot(pd)<=100.0) ++nearbyPeers;
-                }
+                WatchNearbyCrew nearby(crewPos,member.get(),mpWorld);
                 const Vector localPos=DeckWork::local(mpWorld,shipPos,fwd.x,fwd.z);
                 const Vector destV(m->destination.x,m->destination.y,m->destination.z);
                 const double goalDistSq=destV.finite()?(mp-m->destination).squaredLength():0.0;
@@ -287,8 +325,9 @@
                 const bool activeMove=!state.protectedState && hasPath &&
                     (m->isCurrentlyMoving() || state.action || h->characterState==HavokCharacter::FOLLOWING_PATH);
                 const bool verticalTransition=destV.finite() && fabs(destV.y-mp.y)>10.0;
-                if(s_stallWatchdogs[who].tick(activeMove,localPos,goalDistSq,dt,nearbyPeers>0,verticalTransition))
+                if(s_stallWatchdogs[who].tickWithPeers(activeMove,localPos,goalDistSq,dt,nearby,verticalTransition))
                 {
+                    if(c->inSomething!=IN_NOTHING) continue;
                     const Ogre::Vector3 savedDest=m->destination;
                     const Ogre::Vector3 savedPathDest=m->pathDestination;
                     const int savedFloor=m->getCurrentFloor();
@@ -334,6 +373,10 @@
                             int targetCount=0;
                             if(!corridorPts.empty())
                             {
+                                std::vector<Vector> peers;
+                                peers.reserve(crewPos.size());
+                                for(size_t pi=0;pi<crewPos.size();++pi)
+                                    if(crewPos[pi].first!=member.get()) peers.push_back(crewPos[pi].second);
                                 DeckWork::CorridorTarget targets[8];
                                 targetCount=DeckWork::SelectCorridorUnstuckTargets(
                                     mpWorld,Vector(savedDest.x,savedDest.y,savedDest.z),oldFace,
@@ -452,7 +495,7 @@
                        <<" dest=("<<savedDest.x<<','<<savedDest.y<<','<<savedDest.z<<")"
                        <<" fromFace="<<oldFace<<" toFace="<<h->currentFace
                        <<" fromY="<<fromY<<" toY="<<toY
-                       <<" edges="<<oldEdges<<" nextEdge="<<savedNextEdge<<" peers="<<nearbyPeers
+                       <<" edges="<<oldEdges<<" nextEdge="<<savedNextEdge<<" peers="<<nearby.count
                        <<" nudged="<<(nudged?1:0)<<" mode="<<nudgeMode<<" reason="<<failReason<<" stepDist="<<stepDist;
                     Record(sev.str());
                     if(nudged) NativeDeckCharacter::Request(h,savedDest,2);

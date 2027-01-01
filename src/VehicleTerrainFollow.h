@@ -21,6 +21,7 @@ namespace VehicleTerrainFollow
     const double DESCENT_HOLD_SECONDS = 2.2;
     const double MIN_RIDGE_SPEED = 6.0;
     const double MIN_SAFETY_MARGIN = 35.0;
+    const double SPEED_RELEASE_MARGIN = 6.0;
     const double PEAK_CLEARANCE_LEAD = 60.0;
     const double CLIMB_TIME_MARGIN = 1.5;
     const int SAMPLE_COUNT = 5;
@@ -256,14 +257,18 @@ namespace VehicleTerrainFollow
             const double cruiseRoot = s.terrainY + agl - in.deckOffsetY;
             const double safeRoot = s.terrainY + MIN_SAFETY_MARGIN - in.hullBottomOffsetY;
             const double needRoot = (std::max)(cruiseRoot, safeRoot);
-            if(needRoot > maxCorridorRoot) maxCorridorRoot = needRoot;
+            // At low settings, aiming exactly for safeRoot leaves the ship
+            // inside the speed limiter with no remaining climb request.
+            // Cover its release margin even at the edge of the hold band.
+            const double recoveryRoot=safeRoot+SPEED_RELEASE_MARGIN+CLIMB_DEADBAND;
+            maxCorridorRoot=(std::max)(maxCorridorRoot,(std::max)(needRoot,recoveryRoot));
             if(s.bowLead <= (std::max)(320.0, brakeStopDist) && safeRoot > maxImmediateSafeRoot)
                 maxImmediateSafeRoot = safeRoot;
             if(needRoot > in.rootY)
                 worstRiseNeed = (std::max)(worstRiseNeed, needRoot - in.rootY);
 
             // Evaluate safe forward speed ONLY against terrain peaks that threaten hull safety.
-            if(s.bowLead >= -400.0 && safeRoot + 6.0 > in.rootY)
+            if(s.bowLead >= -400.0 && safeRoot + SPEED_RELEASE_MARGIN > in.rootY)
             {
                 const double climbHeight = (std::max)(0.0, safeRoot - in.rootY);
                 const double approach = (std::max)(0.0, s.bowLead - PEAK_CLEARANCE_LEAD);

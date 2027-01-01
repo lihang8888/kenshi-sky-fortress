@@ -155,7 +155,7 @@
         if(!fs) return;
         std::vector<DeckCargo::Record> rows,checked;
         if(snapshot.present && !g_loadRecoveryPending && ship && OwnVehicle(ship) && ship->isPhysical() &&
-            VehicleUID(ship)==snapshot.instanceID && DeckSave::Same(SaveIdentity(ship->getHandle()),snapshot.platform))
+            PersistentUID(ship)==snapshot.instanceID && DeckSave::Same(SaveIdentity(ship->getHandle()),snapshot.platform))
         {
             CaptureDeckLooseItems(ship,true);
             for(CargoTable::const_iterator i=g_deckCargo.begin();i!=g_deckCargo.end();++i)

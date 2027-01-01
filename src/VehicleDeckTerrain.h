@@ -46,6 +46,11 @@ namespace VehicleDeckTerrain
             fabs(x)+fabs(z)>1e-5 || fabs(w*w+y*y-1)>1e-4) return false;
         point=root+Vector(0,16,0);return point.finite();
     }
+    // beginSky sets depth to floorY-root.y, so minimumRoot is the
+    // terrain peak plus FLOOR_GAP, independent of the deck reference.
+    inline double SkyPeakFromMinimum(double minimum)
+    { return minimum-LandingGeometry::FLOOR_GAP; }
+
     struct Envelope
     {
         LandingGeometry::Bounds deck,captured;

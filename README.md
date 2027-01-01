@@ -8,7 +8,7 @@
 
 与只能静态停泊的建筑不同，本项目内建**独立甲板寻路网**与**实时运动同步系统**：飞艇在平移、升降、转向、停泊或跨区块巡航时，船上的房屋、工作台、床铺、储物箱、炮台与探照灯都会严格随船体同步；全体船员可正常行走、上下双层楼梯、生产、休息、射击地面目标与上下舷梯，并且**无需额外指定驾驶员**。
 
-- [Steam 创意工坊](https://steamcommunity.com/sharedfiles/filedetails/?id=3861495070) · [0.0.46.224 更新说明与旧存档注意事项](release/steam/CHANGELOG_0.0.46.224_ZH.txt)
+- [Steam 创意工坊](https://steamcommunity.com/sharedfiles/filedetails/?id=3861495070) · [0.0.46.239 更新日志](release/steam/CHANGELOG_0.0.46.239_ZH.txt)
 - [GitHub Releases](https://github.com/lihang8888/kenshi-sky-fortress/releases)
 
 ---
@@ -152,7 +152,7 @@ powershell -ExecutionPolicy Bypass -File .\build\stage_steam_release.ps1 -Mode S
 - [`src/`](src/) — 原生 C++ 插件主源码、Kenshi 引擎函数 Detour Hook、独立甲板导航桥接、驾驶 HUD 与物理跟随算法
 - [`tests/`](tests/) — 离线 C++ 单元测试、回归测试套件及二进制 `.zone` / 存档测试夹具
 - [`mod/FloatingBaseMovementLab/`](mod/FloatingBaseMovementLab/) — `.mod` 数据文件、船体与设施 `.mesh`/`.dds`/`_COL.xml` 模型资产、配置与随包说明
-- [`build/`](build/) — 程序化船壳/甲板/设施网格生成脚本、`.mod` 构建器（`build_vehicle_records.py`）、封面渲染脚本与发行打包脚本（`stage_steam_release.ps1`）
+- [`build/`](build/) — 程序化船壳/甲板/设施网格生成脚本、`.mod` 基础记录生成与正式版校验（`build_vehicle_records.py`）、封面渲染脚本与发行打包脚本（`stage_steam_release.ps1`）
 - [`release/steam/`](release/steam/) — Steam 创意工坊封面图、商店页 BBCode 文案、安全上传指南与文件清单
 - [`docs/`](docs/) — 引擎机制调研记录、开发设计方案与阶段验证笔记
 

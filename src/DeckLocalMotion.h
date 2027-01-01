@@ -6,7 +6,7 @@ namespace DeckLocalMotion
 {
     using MovementControls::Vector;
     using DeckRigid::Transform;
-    enum Channel { NONE, BUILDING, MARKER, USE_POINT, USE_CENTER, ACTOR, RENDER, GOAL, PATH_GOAL, NATIVE_GOAL, TASK_POINT, NATIVE_EDGE };
+    enum Channel { NONE, BUILDING, MARKER, USE_POINT, USE_CENTER, ACTOR, RENDER, GOAL, PATH_GOAL, NATIVE_GOAL, TASK_POINT, NATIVE_EDGE, OCCUPIED_POSE };
     inline bool same(const Vector& a,const Vector& b)
     { return a.x==b.x && a.y==b.y && a.z==b.z; }
     inline Vector rounded(const Vector& v)
@@ -56,17 +56,37 @@ namespace DeckLocalMotion
             Vector local,expected;
         };
         std::vector<Entry> last,pending;
+        // Normal frames use the ordered fast path. Build this secondary index
+        // only if an occupied pose moved to a different slot in the task stream.
+        typedef std::pair<size_t,size_t> PoseSlot;
+        std::vector<PoseSlot> occupied;
+        bool indexed;
+        size_t previousPose(size_t tag)
+        {
+            if(!indexed)
+            {
+                occupied.clear();
+                for(size_t j=0;j<last.size();++j)
+                    if(last[j].channel==OCCUPIED_POSE) occupied.push_back(PoseSlot(last[j].tag,j));
+                std::sort(occupied.begin(),occupied.end());
+                indexed=true;
+            }
+            const size_t i=std::lower_bound(occupied.begin(),occupied.end(),PoseSlot(tag,0))-occupied.begin();
+            if(i>=occupied.size() || occupied[i].first!=tag ||
+                (i+1<occupied.size() && occupied[i+1].first==tag)) return last.size();
+            return occupied[i].second;
+        }
         Scope<Key> previous,next;
         Vector end,lastOrigin;
         bool ready,reuse;
         double endHeading;
     public:
         unsigned int reused,rebased,bypassed;
-        Batch():ready(false),reuse(false),endHeading(0),reused(0),rebased(0),bypassed(0) {}
-        void clear() { last.clear();pending.clear();ready=reuse=false; }
+        Batch():indexed(false),ready(false),reuse(false),endHeading(0),reused(0),rebased(0),bypassed(0) {}
+        void clear() { last.clear();pending.clear();occupied.clear();indexed=ready=reuse=false; }
         void begin(const Scope<Key>& scope,const Frame& frame)
         {
-            pending.clear();
+            pending.clear();indexed=false;
             reused=rebased=bypassed=0;
             next=scope;
             reuse=ready && previous==scope && same(end,frame.toLocal.before) &&
@@ -84,14 +104,18 @@ namespace DeckLocalMotion
             // bounded squared distances also reject NaN and infinite results.
             if(rel.dot(rel)<=2500.0*2500.0)
             {
-                const bool cached=reuse && allowReuse && i<last.size() && last[i].channel==channel &&
-                    last[i].tag==tag && last[i].owner==key && same(observed,last[i].expected);
-                const Vector local=cached?last[i].local:frame.toLocal.point(world);
+                size_t slot=i;
+                if(channel==OCCUPIED_POSE && reuse && allowReuse &&
+                    (i>=last.size() || last[i].channel!=channel || last[i].tag!=tag))
+                    slot=previousPose(tag);
+                const bool cached=reuse && allowReuse && slot<last.size() && last[slot].channel==channel &&
+                    last[slot].tag==tag && last[slot].owner==key && same(observed,last[slot].expected);
+                const Vector local=cached?last[slot].local:frame.toLocal.point(world);
                 const Vector p=frame.toWorld.point(local)-frame.origin;
                 const Vector correction=p-ordinary;
                 if(correction.dot(correction)<=0.02*0.02)
                 {
-                    if(cached) { pending.push_back(last[i]);++reused; }
+                    if(cached) { pending.push_back(last[slot]);++reused; }
                     else
                     {
                         Entry e;e.owner=key;e.tag=tag;e.channel=channel;e.local=local;

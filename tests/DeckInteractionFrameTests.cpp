@@ -119,9 +119,45 @@ static void replay()
              <<" maxSeatOnlyRelativeError="<<oneSided<<" maxPairRelativeError="<<paired<<std::endl;
     expect(samples==901 && absolute<.003 && m.personGap<4 && paired<.004 && buildingProjected<.003,"bounded local reconstruction");
 }
+struct Worker
+{
+    int interactionSubject,slot;
+    bool approachSeen;
+    struct State { bool prepared; } approach;
+    Worker(int key):interactionSubject(key),slot(-1),approachSeen(false) { approach.prepared=false; }
+    void prepareApproach(const int& index) { slot=index;approach.prepared=true; }
+};
+struct CollidingHash { size_t operator()(int)const { return 1; } };
+static void ownerTests()
+{
+    OwnerIndex<int,CollidingHash> index;
+    typedef std::pair<size_t,int> Row;
+    std::vector<Row> rows;
+    int slots[1000];
+    for(int i=0;i<1000;++i) { slots[i]=i;if(i%7) rows.push_back(Row(i,1000-i)); }
+    expect(index.sync(rows) && !index.sync(rows),"reuse identical layout");
+    Worker first(999),other(999),missing(993);
+    index.prepare(first,slots);index.prepare(other,slots);index.prepare(missing,slots);
+    expect(first.slot==1 && other.slot==1 && !missing.approachSeen,"multiple workers or missing child");
+    rows[0].second=998;
+    expect(index.sync(rows),"same count replacement");
+    Worker duplicate(998),stale(999);
+    index.prepare(duplicate,slots);index.prepare(stale,slots);
+    expect(duplicate.approachSeen && !duplicate.approach.prepared && !stale.approachSeen,"ambiguous or stale");
+    rows.erase(rows.begin());
+    expect(index.sync(rows),"removal");
+    rows[0].first=0;
+    expect(index.sync(rows),"changed slot");
+    Worker moved(998);index.prepare(moved,slots);
+    expect(moved.slot==0 && moved.approach.prepared,"new child index");
+    index.clear();expect(index.sync(rows),"reset");
+    rows.clear();expect(index.sync(rows),"empty deck");
+    Worker empty(998);index.prepare(empty,slots);expect(!empty.approachSeen,"empty stale");
+    std::cout<<"PASS approach index: 1000 slots, shared subjects, gaps, duplicates, replacement, removal and reset\n";
+}
 int main()
 {
-    cacheTests();slotTests();replay();
+    ownerTests();cacheTests();slotTests();replay();
     std::cout<<"PASS DeckInteractionFrameTests"<<std::endl;
     return 0;
 }

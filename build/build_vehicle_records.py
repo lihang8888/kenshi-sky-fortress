@@ -496,7 +496,7 @@ def build():
     header += 'inline bool ShipFacility(const std::string& id) { return '
     header += ' || '.join('id=="' + row[0] + '"' for row in FACILITIES) + '; }\n}\n'
     outputs = {
-        ROOT / "mod/FloatingBaseMovementLab/FloatingBaseMovementLab.mod": blob,
+        ROOT / "build/vehicle-base.mod": blob,
         ROOT / "src/SkyGunDeckDimensions.h": guns.cpp_dimensions().encode(),
         ROOT / "src/VehicleCatalog.h": header.encode(),
         ROOT / "build/vehicle-records.json": (json.dumps(dict(sources=sources, records=CATALOG + FACILITIES,
@@ -504,7 +504,18 @@ def build():
     }
     for path, data in outputs.items():
         if "--check" in sys.argv:
-            assert path.read_bytes() == data, f"Outdated generated file: {path}"
+            if path.name == "vehicle-base.mod":
+                # The legacy generator produces 16 records. Keep the FCS export intact.
+                from build_ball_battery import verify_battery
+                package = ROOT / "mod/FloatingBaseMovementLab"
+                exported = km.desserializar((package / "FloatingBaseMovementLab.mod").read_bytes())
+                assert exported["filetype"] == 17 and exported["mod_version"] == 46239
+                shipped = verify_battery(exported)
+                assert all(r["strid"] in shipped for r in km.desserializar(blob)["records"])
+                for part in ("Gun", "Rotor", "Short", "Yoke"):
+                    assert (package / f"buildings/SkyFortress/FBSkyBall{part}.mesh").stat().st_size > 0
+                continue
+            assert path.read_bytes().replace(b"\r\n", b"\n") == data, f"Outdated generated file: {path}"
         else:
             path.write_bytes(data)
     for filename, digest in sources.items():

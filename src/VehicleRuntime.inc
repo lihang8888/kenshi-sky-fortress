@@ -1,19 +1,37 @@
 ﻿// SPDX-License-Identifier: GPL-3.0-or-later
 // Included inside the movement adapter namespace, after navigation/lifecycle helpers.
-    std::string VehicleUID(Building* b)
+    std::string PersistentUID(Building* b)
     {
         InstanceID* instance=b?b->getInstanceID():NULL;
         return instance?instance->uid:std::string();
     }
 
-    bool OwnVehicle(Building* b)
+    bool DrivableTemplate(Building* b)
+    {
+        GameData* data=b?b->getGameData():NULL;
+        return data && VehicleCatalog::Drivable(data->stringID);
+    }
+
+    std::string VehicleUID(Building* b)
+    {
+        if(b && g_createdVehicles.hasKeys && DrivableTemplate(b))
+        {
+            const std::string key=g_createdVehicles.lookup(b->getHandle());
+            if(!key.empty()) return key;
+        }
+        return PersistentUID(b);
+    }
+
+    bool CompletedPlayerHull(Building* b)
     {
         if(!b || !InGame() || !ReadableSpan(b,sizeof(Building)) || b->isDestroyed() || b->isDoor() || b->imADoor ||
-            SafeBuildingFaction(b)!=ou->player->getFaction() ||
-            !VehicleCatalog::Drivable(TemplateID(b)) || VehicleUID(b).empty()) return false;
+            !DrivableTemplate(b) ||
+            SafeBuildingFaction(b)!=ou->player->getFaction()) return false;
         const Building::ConstructionState* state=b->getBuildState();
         return !state || (state->isComplete && !state->isDismantled);
     }
+
+    bool OwnVehicle(Building* b) { return CompletedPlayerHull(b) && !VehicleUID(b).empty(); }
 
     std::wstring VehicleName(Building* b)
     {
@@ -48,8 +66,17 @@
 
     void RegisterVehicle(Building* b,bool priority=false)
     {
-        if(!OwnVehicle(b)) return;
-        const std::string uid=VehicleUID(b);
+        if(!CompletedPlayerHull(b)) return;
+        std::string uid=VehicleUID(b);
+        if(uid.empty())
+        {
+            if(g_loadRecoveryPending || ou->isLoadingFromASaveGame() || !b->isPhysical() || !b->rootNode) return;
+            const hand h=b->getHandle();
+            if(h.isNull() || h.getBuilding()!=b) return;
+            uid=DeckSave::LiveHullKey(SaveIdentity(h));
+            if(g_createdVehicles.commission(h,uid))
+                Record("VEHICLE_COMMISSIONED key="+uid+" persistent=0");
+        }
         Building* bound=g_target.getBuilding();
         if(OwnVehicle(bound) && VehicleUID(bound)==uid && bound!=b) return;
         // Visuals and right-click discovery must not wait for passenger recovery.
@@ -115,6 +142,7 @@
         if(g_loadRecoveryPending) { FreeFlightNotice(L"请等待存档平台恢复完成");return; }
         if(Building* retained=RetainedVehicle(VehicleUID(b))) b=retained;
         if(OwnVehicle(bound) && VehicleUID(bound)==VehicleUID(b)) b=bound;
+        if(!g_streamReady) { FreeFlightNotice(L"区域接口校验失败，无法接管，请反馈 RE_Kenshi 日志。");return; }
         if(!g_interactionReady) { FreeFlightNotice(L"输入接口校验未通过，请反馈日志。");return; }
         if(!g_vehicleControl.maySwitch(VehicleUID(b)))
         { FreeFlightNotice(L"请先退出当前飞艇操控，再切换另一艘。");return; }
@@ -171,11 +199,86 @@
         Record("VEHICLE_BOUND uid="+VehicleUID(b)+" template="+TemplateID(b));return true;
     }
 
+    // Poll only recently created hulls between the regular spatial passes.
+    // Use wall time so a paused simulation can still reveal a finished ship.
+    void CheckCreatedHulls(bool fullPass)
+    {
+        static LONG seen=0;
+        static DWORD last=0;
+        static std::vector<hand> pending;
+        static std::map<TargetKey,std::string> previous;
+        const LONG revision=g_createdVehicles.revision;
+        static VehicleDiscovery::RetryClock clock;
+        const DWORD now=GetTickCount();
+        const bool retryOnly=!clock.refresh(now,fullPass,seen!=revision);
+        if(retryOnly && pending.empty()) return;
+        if(retryOnly && now-last<100UL) return;
+        last=now;
+        if(!retryOnly)
+        {
+            seen=revision;
+            pending.clear();
+            g_createdVehicles.read(pending);
+            std::map<TargetKey,std::string> current;
+            size_t unique=0;
+            for(size_t i=0;i<pending.size();++i)
+            {
+                const TargetKey key(pending[i]);
+                if(current.insert(std::make_pair(key,previous[key])).second)
+                    pending[unique++]=pending[i];
+            }
+            pending.resize(unique);
+            previous.swap(current);
+        }
+        const size_t count=g_vehicles.size();
+        size_t keep=0;
+        for(size_t i=0;i<pending.size();++i)
+        {
+            const hand h=pending[i];
+            const TargetKey key(h);
+            bool retry=false;
+            Building* b=h.getBuilding();
+            const char* reason="ready";
+            if(!b || !ReadableSpan(b,sizeof(Building)) || b->isDestroyed() ||
+                !(TargetKey(b->getHandle())==key)) reason="stale_handle";
+            else if(!VehicleCatalog::Drivable(TemplateID(b))) reason="template";
+            else if(SafeBuildingFaction(b)!=ou->player->getFaction()) { reason="ownership";retry=clock.recent(now); }
+            else if(!CompletedPlayerHull(b))
+            {
+                const Building::ConstructionState* state=b->getBuildState();
+                reason=state && state->isDismantled?"dismantled":"construction";
+                if(state && !state->isDismantled) retry=true;
+            }
+            else
+            {
+                RegisterVehicle(b);
+                const std::string uid=VehicleUID(b);
+                if(!b->isPhysical()) { reason="physics";retry=clock.recent(now); }
+                else if(!b->rootNode || !b->rootNode->getCreator()) reason="scene";
+                else if(uid.empty()) reason=g_loadRecoveryPending?"recovery":"identity";
+                else if(ListedVehicle(uid)!=b) reason="fleet";
+                else if(!g_streamReady) reason="stream_disabled";
+                if(b->isPhysical() && (uid.empty() || !b->rootNode || !b->rootNode->getCreator())) retry=true;
+            }
+            if(retry) pending[keep++]=h;
+            if(previous[key]!=reason)
+            {
+                previous[key]=reason;
+                std::ostringstream ev;ev<<"VEHICLE_DISCOVERY handle="<<DeckSave::LiveHullKey(SaveIdentity(h))
+                    <<" state="<<reason;
+                Record(ev.str());
+            }
+        }
+        pending.resize(keep);
+        if(!fullPass && count!=g_vehicles.size()) RefreshVehicleList();
+    }
+
     void UpdateVehicleSelection(float elapsed)
     {
         if(!InGame()) return;
         const float dt=elapsed>0?(elapsed>1?1:elapsed):0;
         g_vehicleDiscoverTime+=dt;
+        if(g_vehicleDiscoverTime<1) CheckCreatedHulls(false);
         if(g_vehicleDiscoverTime>=1)
         {
             g_vehicleDiscoverTime=0;
@@ -185,9 +288,7 @@
                 { g_deckSeeds.forgetParked(TargetKey(it->second));g_vehicles.erase(it++); }
                 else ++it;
             }
-            std::vector<hand> physical;
-            g_createdVehicles.read(physical);
-            for(size_t i=0;i<physical.size();++i) RegisterVehicle(physical[i].getBuilding());
+            CheckCreatedHulls(true);
             Building* candidate=SelectedBuilding();RegisterVehicle(candidate);RegisterVehicle(g_target.getBuilding(),true);
             Character* person=ou->player->selectedCharacter.getCharacter();
             Building* current=g_target.getBuilding();

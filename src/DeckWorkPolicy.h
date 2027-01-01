@@ -177,7 +177,18 @@ namespace DeckWork
             cooldownSeconds=(_finite(delaySec) && delaySec>0.0)?delaySec:0.35;
             if(stallSeconds<1.5) stallSeconds=1.5;
         }
+        struct FixedPeers
+        {
+            bool blocked;
+            bool operator()() const { return blocked; }
+        };
         bool tick(bool activeMove,const Vector& pos,double goalDistSq,double dt,bool peerBlocked=false,bool verticalTransition=false)
+        {
+            FixedPeers fixed={peerBlocked};
+            return tickWithPeers(activeMove,pos,goalDistSq,dt,fixed,verticalTransition);
+        }
+        template<class Probe>
+        bool tickWithPeers(bool activeMove,const Vector& pos,double goalDistSq,double dt,Probe& probe,bool verticalTransition)
         {
             if(!_finite(dt) || dt<=0.0 || !pos.finite()) return false;
             if(dt>0.5) dt=0.5;
@@ -207,6 +218,9 @@ namespace DeckWork
                 return false;
             }
             stallSeconds+=dt;
+            // Earlier ticks cannot fire even with another crew member in the way.
+            if(cooldownSeconds>0 || stallSeconds<(verticalTransition?0.55:1.0)) return false;
+            const bool peerBlocked=probe();
             const double stallThreshold=verticalTransition?(peerBlocked?0.55:0.75):(peerBlocked?1.0:1.5);
             const double cooldownDuration=verticalTransition?(peerBlocked?1.5:2.0):(peerBlocked?3.5:5.0);
             if(stallSeconds>=stallThreshold && cooldownSeconds<=0.0)

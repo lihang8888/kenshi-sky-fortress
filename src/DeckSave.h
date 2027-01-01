@@ -95,6 +95,30 @@ namespace DeckSave
     };
     inline bool Same(const Identity& a,const Identity& b)
     { return a.type==b.type && a.container==b.container && a.containerSerial==b.containerSerial && a.index==b.index && a.serial==b.serial; }
+    // Native buildings can go an entire play session without an instance UID.
+    // The full handle (including both serials) is only a live lookup key.
+    inline std::string LiveHullKey(const Identity& h)
+    {
+        std::ostringstream out; out.imbue(std::locale::classic());
+        out<<"@live-hull/"<<h.type<<'/'<<h.container<<'/'<<h.containerSerial<<'/'<<h.index<<'/'<<h.serial;
+        return out.str();
+    }
+    inline bool LiveHull(const std::string& key) { return key.compare(0,11,"@live-hull/")==0; }
+    inline bool SameLandingHull(const std::string& key,const std::string& current,const Identity& handle,
+        bool sameInstance,const std::string& persistent)
+    {
+        if(key.empty() || current!=key) return false;
+        if(LiveHull(key)) return key==LiveHullKey(handle);
+        return sameInstance && key==persistent;
+    }
+    inline bool CanPublish(const Snapshot& s)
+    {
+        if(!s.present) return true;
+        if(s.instanceID.empty() || LiveHull(s.instanceID)) return false;
+        for(size_t i=0;i<s.buildings.size();++i)
+            if(LiveHull(s.buildings[i].instanceID)) return false;
+        return true;
+    }
     // Only a node still owned by this exact pre-mount building may follow
     // the native container change. A reused index or a live third owner vetoes.
     inline bool RebindGunOwner(const Identity& node,const Identity& saved,const Identity& before,
@@ -163,6 +187,14 @@ namespace DeckSave
         const double a=s.w*s.w+s.x*s.x+s.y*s.y+s.z*s.z,b=w*w+x*x+y*y+z*z;
         const double dot=s.w*w+s.x*x+s.y*y+s.z*z;
         return a>0.99 && a<1.01 && b>0.99 && b<1.01 && dot*dot/(a*b)>0.99999;
+    }
+    inline bool ResolveFirstSave(Snapshot& s,const Identity& handle,const std::string& model,
+                                  const std::string& uid,const Vector& pos,double w,double x,double y,double z)
+    {
+        if(!s.present || !Same(s.platform,handle) || s.instanceID!=LiveHullKey(handle) ||
+           model!=s.templateID || uid.empty() || LiveHull(uid) || !PoseMatches(s,pos,w,x,y,z)) return false;
+        s.instanceID=uid;
+        return true;
     }
     // Handles are reusable hints. Count distinct pose-verified objects only.
     template<class T> struct UniqueCandidate

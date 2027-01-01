@@ -18,6 +18,7 @@
     void (*g_deckPlacementUpdateOriginal)(PreviewBuilding*,physHit&,bool&,bool&)=NULL;
     float (*g_deckGroundHeightOriginal)(PreviewBuilding::Footprint*,const Ogre::Vector3&)=NULL;
     bool (*g_deckBuildNoCollideOriginal)(PreviewBuilding*,RootObject*,NxShape*,bool)=NULL;
+    bool (*g_deckSnapContactOriginal)(PreviewBuilding*,RootObject*,NxShape*,bool)=NULL;
     bool (*g_deckBuildVerifyOriginal)(PreviewBuilding*)=NULL;
     void (*g_deckPreviewDestructorOriginal)(PreviewBuilding*)=NULL;
     bool (*g_navPosValidOriginal)(NavMesh*,const Ogre::Vector3&)=NULL;
@@ -235,7 +236,7 @@
 
     bool IsDeckGun(GameData* data)
     {
-        if(!data) return false;
+        if(!data || SkyBattery::record(data->stringID)) return false;
         const Ogre::vector<GameDataReference>::type* guns=data->getReferenceListIfExists("gun turret");
         return guns && !guns->empty();
     }
@@ -269,7 +270,7 @@
         bool bound;
         MountedGunPick():bound(false) {}
     };
-    MountedGunPick g_mountedGunPicks[SkyGunDeck::SocketCount];
+    MountedGunPick g_mountedGunPicks[SkyBattery::End];
 
     // Observe the real building and native aim axis separately. Old save
     // transforms remain authoritative; never pitch an existing child in place.
@@ -290,7 +291,7 @@
         std::ostringstream ev;
         ev<<"DECK_GUN_POSE phase="<<phase<<" slot="<<slot<<" local="<<p<<" forward="<<f
           <<" building="<<gun->getHandle().index<<':'<<gun->getHandle().serial<<" nodes="<<gun->usageNodes.count
-          <<" expectedPitch="<<SkyGunDeck::PitchDegrees
+          <<" expectedPitch="<<(SkyBattery::ball(slot)?0.0:SkyGunDeck::PitchDegrees)
           <<" poseOK="<<DeckPlacementSnap::GunPoseValid(slot,p.x,p.y,p.z,q.w,q.x,q.y,q.z,true)
           <<" mounted="<<(gun->getMountedBuilding().getBuilding()==host);
         DeckChildMotion::TurretAimState aim;
@@ -337,6 +338,7 @@
             if(!child)
             {
                 // Mounting can re-register the same turret under a new hand.
+                if(watch.slot<0) { g_deckGunWatch.erase(g_deckGunWatch.begin()+i-1);continue; }
                 lektor<Building*> all;host->getMountedBuildings(&all);
                 for(unsigned int j=0;j<all.size();++j)
                     if(all[j] && !all[j]->isDestroyed() && all[j]->getBuildingClass()==BCTYPE_TURRET &&
@@ -355,7 +357,9 @@
             if(watch.mayBind && !child->getMountedBuilding().isNull()) watch.mayBind=false;
             if(watch.mayBind && host->isPhysical() && child->isPhysical() &&
                 child->getBuildingClass()==BCTYPE_TURRET && (!state || !state->isDismantled) &&
-                DeckGunSlot(host,child->pos)==watch.slot)
+                (watch.slot>=0 ? DeckGunSlot(host,child->pos)==watch.slot :
+                 (SkyBattery::record(TemplateID(child)) && TemplateID(host)=="100005-FloatingBaseMovementLab.mod" &&
+                  fabs(child->pos.y-host->pos.y-SkyLocalFloorY(host,child->pos))<6.f)))
             {
                 watch.mayBind=false;
                 float offset=0;
@@ -404,7 +408,7 @@
 
     bool PreservesMountPitch(GameData* data)
     {
-        if(!data) return false;
+        if(!data || SkyBattery::record(data->stringID)) return false;
         const Ogre::vector<GameDataReference>::type* refs=data->getReferenceListIfExists("snaps to");
         return (refs && !refs->empty()) || IsDeckGun(data);
     }
@@ -655,7 +659,7 @@
             Building* b=ships[si];
             const TargetKey hostKey(b->getHandle());
             if(!list.select(hostKey)) continue;
-            bool occupied[SkyGunDeck::SocketCount]={false};
+            bool occupied[SkyBattery::End]={false};
             if(gun)
             {
                 // A pre-202 turret may be at the previous height even when
@@ -691,7 +695,7 @@
                 if(gun)
                 {
                     const int slot=DeckGunSlot(b,Ogre::Vector3(pose.position[0],pose.position[1],pose.position[2]));
-                    if(slot<0 || occupied[slot] || DeckPlacementSnap::GunSocketBusy(g_deckGunPreviews,p,b,slot)) continue;
+                    if(slot<0 || SkyBattery::ball(slot) || occupied[slot] || DeckPlacementSnap::GunSocketBusy(g_deckGunPreviews,p,b,slot)) continue;
                 }
                 int nodeFloor=0;
                 void** nvt=NativeDeckProbe::At<void**>(node,0);
@@ -727,6 +731,27 @@
 
     Ogre::Vector3* __fastcall DeckMountSnapHook(Ogre::Vector3* outPos,const Ogre::Vector3& inputPos,PreviewBuilding* self)
     {
+        // Do not let vanilla turret node lookup move a free console onto
+        // the neighbouring ordinary gun socket or overwrite player yaw.
+        if(self && outPos && g_activeDeckPreview==self && g_activeDeckHost && self->buildDataPtr &&
+           SkyBattery::record(self->buildDataPtr->stringID) && OwnVehicle(g_activeDeckHost) &&
+           TemplateID(g_activeDeckHost)=="100005-FloatingBaseMovementLab.mod")
+        {
+            // A child building, rail or the deck mesh can win the physical
+            // ray on alternate frames. Anchor the console to one plane.
+            const Ogre::Ray ray=UtilityT::getMouseRay();
+            const Ogre::Vector3& o=ray.getOrigin();
+            const Ogre::Vector3& v=ray.getDirection();
+            MovementControls::Vector point;
+            if(SkyBattery::cursorPoint(MovementControls::Vector(o.x,o.y,o.z),
+                    MovementControls::Vector(v.x,v.y,v.z),g_activeDeckTopY,
+                    MovementControls::Vector(self->pos.x,self->pos.y,self->pos.z),point))
+                *outPos=Ogre::Vector3(float(point.x),g_activeDeckTopY,float(point.z));
+            else
+                *outPos=Ogre::Vector3(inputPos.x,g_activeDeckTopY,inputPos.z);
+            SkyBattery::beginVisual(self);
+            return outPos;
+        }
         Ogre::Vector3* res=g_deckMountSnapOriginal(outPos,inputPos,self);
         if(self && g_activeDeckPreview==self && g_activeDeckHost && IsDeckGun(self->buildDataPtr))
         {
@@ -837,7 +862,7 @@
             const DWORD now=GetTickCount();
             const float dtSeconds=(g_deckBuildHeightTickMs==0)?0.016f:(static_cast<float>(static_cast<DWORD>(now-g_deckBuildHeightTickMs))/1000.0f);
             g_deckBuildHeightTickMs=now;
-            if(!matchedMountNode && IsGameForeground())
+            if(!matchedMountNode && !SkyBattery::record(p->buildDataPtr->stringID) && IsGameForeground())
             {
                 const bool upPressed=((GetAsyncKeyState(VK_OEM_PLUS)&0x8000)!=0)||
                     ((GetAsyncKeyState(VK_ADD)&0x8000)!=0)||
@@ -872,9 +897,18 @@
                     }
                 }
             }
+            const bool freeBattery=SkyBattery::record(p->buildDataPtr->stringID);
+            if(freeBattery && TemplateID(host)=="100005-FloatingBaseMovementLab.mod")
+            {
+                // Never switch between the two deck heights as the ray
+                // grazes a stair. The footprint test still rejects voids.
+                topY=host->pos.y+(SkyBattery::platform(p->buildDataPtr->stringID)?-48.f:16.f);
+                snapToDeckY=true;
+            }
+            const float surfaceOffset=freeBattery?0.f:g_deckBuildHeightOffset;
             const bool keepMountPose=PreservesMountPitch(p->buildDataPtr);
             if(snapToDeckY && !keepMountPose)
-                hit.position.y=topY+g_deckBuildHeightOffset;
+                hit.position.y=topY+surfaceOffset;
             // Force non-terrain group and vertical normal so native PreviewUpdate does
             // not drop pos.y to terrain height or mark deck edges unbuildable on slope.
             hit._group=9;
@@ -884,7 +918,7 @@
                 p->matchSlope=false;
             }
             g_deckPreviewHosts[p]=host->getHandle();
-            const float effectiveDeckTopY=matchedMountNode?topY:(topY+g_deckBuildHeightOffset);
+            const float effectiveDeckTopY=matchedMountNode?topY:(topY+surfaceOffset);
             DeckBuildScope scope(p,host,effectiveDeckTopY);
             const bool gun=g_deckGunPreviews.find(p)!=g_deckGunPreviews.end();
             if(gun) ApplyDeckGun(p,host);
@@ -1051,9 +1085,25 @@
         return g_deckBuildNoCollideOriginal(self,what,shape,node);
     }
 
+    bool DeckSnapContactHook(PreviewBuilding* self,RootObject* what,NxShape* shape,bool node)
+    {
+        // The snapping subclass normally permits every building of the
+        // support's template. Restrict that exception to the actual ship.
+        if(self && self==g_activeDeckPreview && self->buildDataPtr &&
+           SkyBattery::record(self->buildDataPtr->stringID) && g_activeDeckHost &&
+           self->isCurrentlySnapped && self->snappedTo==g_activeDeckHost)
+        {
+            if(what==static_cast<RootObject*>(g_activeDeckHost)) return true;
+            return what && DeckBuildNoCollideHook(self,what,shape,node);
+        }
+        return g_deckSnapContactOriginal(self,what,shape,node);
+    }
+
     bool DeckBuildVerifyHook(PreviewBuilding* self)
     {
-        if(g_deckBuildReady && self && self->buildDataPtr && !self->isFurnitureOf && !self->isIndoors &&
+        static_assert(offsetof(PreviewBuilding,indoorsOK)==0x8b && offsetof(PreviewBuilding,isIndoors)==0xd8,"preview layout");
+        const bool freeGun=self && self->buildDataPtr && SkyBattery::record(self->buildDataPtr->stringID);
+        if(g_deckBuildReady && self && self->buildDataPtr && !self->isFurnitureOf && (freeGun || !self->isIndoors) &&
             !VehicleCatalog::Drivable(self->buildDataPtr->stringID))
         {
             Building* host=(g_activeDeckPreview==self)?g_activeDeckHost:NULL;
@@ -1064,6 +1114,28 @@
             }
             if(OwnVehicle(host) && host->isPhysical())
             {
+                bool allowed=true;
+                if(freeGun)
+                {
+                    const Ogre::Quaternion inv=host->getOrientation().Inverse();
+                    const Ogre::Vector3 local=inv*(self->pos-host->pos);
+                    const Ogre::Vector3 forward=inv*(self->rot*Ogre::Vector3::UNIT_Z);
+                    const bool low=SkyBattery::platform(self->buildDataPtr->stringID);
+                    if(!BatteryHooks::ready || TemplateID(host)!="100005-FloatingBaseMovementLab.mod" ||
+                       fabs(local.y-(low?-48.:16.))>6 ||
+                       !SkyBattery::place(local.x,local.z,forward.x,forward.z,low))
+                    {
+                        const DWORD now=GetTickCount();
+                        if(DWORD(now-g_deckBuildLogStamp)>1500UL)
+                        {
+                            g_deckBuildLogStamp=now;
+                            std::ostringstream ev;
+                            ev<<"SKY_BATTERY_PREVIEW rejected=1 low="<<low<<" local="<<local<<" forward="<<forward;
+                            Record(ev.str());
+                        }
+                        allowed=false;
+                    }
+                }
                 const bool directGun=IsDeckGun(self->buildDataPtr) &&
                     !(self->isCurrentlySnapped && self->snappedTo && self->snappedTo!=host &&
                       g_deckGunPreviews.find(self)==g_deckGunPreviews.end());
@@ -1084,13 +1156,14 @@
                 float deckTopY=g_activeDeckTopY;
                 ComputeVehicleDeckTopY(host,self->pos,deckTopY);
                 const bool keepMountPose=PreservesMountPitch(self->buildDataPtr);
-                const float effectiveDeckTopY=keepMountPose?self->pos.y:(deckTopY+g_deckBuildHeightOffset);
+                const float effectiveDeckTopY=keepMountPose?self->pos.y:(deckTopY+(freeGun?0.f:g_deckBuildHeightOffset));
                 const bool suppressTown=g_deckTownHookReady &&
                     PointInsideVehicleBuildXZ(host,self->pos,keepMountPose?DeckFootprintExtraMargin(host):0.0) &&
                     fabs(self->pos.y-effectiveDeckTopY)<90.0f;
                 DeckBuildScope scope(self,host,effectiveDeckTopY);
                 DeckTownSuppressScope townScope(suppressTown);
-                const bool nativeOk=g_deckBuildVerifyOriginal(self);
+                const bool nativeOk=freeGun ? SkyBattery::verifyMounted(self,g_deckBuildVerifyOriginal,host,allowed)
+                                            : g_deckBuildVerifyOriginal(self);
                 const bool ok=nativeOk && (!directGun || ApplyDeckGun(self,host));
                 const DWORD now=GetTickCount();
                 if(static_cast<DWORD>(now-g_deckBuildLogStamp)>=2000UL)
@@ -1105,7 +1178,8 @@
                       <<" nodes="<<(self->nodesOk?1:0)<<" ind="<<(self->indoorsOK?1:0)
                       <<" abv="<<self->spaceAbove<<" blw="<<self->spaceBelow
                       <<" inTown="<<(self->inTown?1:0)<<" townSuppressed="<<(suppressTown?1:0)
-                      <<" snap="<<(self->isCurrentlySnapped?1:0)
+                      <<" snap="<<(self->isCurrentlySnapped?1:0)<<" support="<<(self->snappedTo==host)
+                      <<" pos="<<self->pos<<" yaw="<<self->yaw<<" forward="<<(self->rot*Ogre::Vector3::UNIT_Z)
                       <<" slot="<<(directGun?DeckGunSlot(host,self->pos):-1)
                       <<" deckY="<<effectiveDeckTopY<<" offset="<<g_deckBuildHeightOffset;
                     Record(ev.str());
@@ -1113,6 +1187,7 @@
                 return ok;
             }
         }
+        if(freeGun) return SkyBattery::verifyMounted(self,g_deckBuildVerifyOriginal,static_cast<Building*>(NULL),false);
         return g_deckBuildVerifyOriginal(self);
     }
 
@@ -1274,6 +1349,14 @@
             if(FindSupportingVehicleBuild(created->pos,deckHost,deckTopY,20.0))
             {
                 RegisterDeckChildBuilding(deckHost,created);
+                if(SkyBattery::record(data->stringID))
+                {
+                    g_deckGunWatch.push_back(DeckGunWatch(created,deckHost,-2,true));
+                    std::ostringstream ev;
+                    ev<<"SKY_BATTERY_PLACED type="<<data->stringID<<" deck="<<deckTopY
+                      <<" pos="<<created->pos<<" mounted="<<(created->getMountedBuilding().getBuilding()==deckHost);
+                    Record(ev.str());
+                }
                 if(IsDeckGun(data))
                 {
                     const int slot=DeckGunSlot(deckHost,created->pos);
@@ -1344,6 +1427,9 @@
         g_deckBuildReady=sigOk && hPlacement && hGround && hNoCollide && hVerify && hDtor;
         if(g_deckBuildReady && MatchesCode(base+0x4DCD10,0x40,0xC0AEF46BU))
             g_deckMountSnapReady=(KenshiLib::SUCCESS==KenshiLib::AddHook(base+0x4DCD10,DeckMountSnapHook,&g_deckMountSnapOriginal));
+        const bool batteryContact=g_deckMountSnapReady && MatchesCode(base+0x4D0A70,118,0x21DE758AU) &&
+            KenshiLib::SUCCESS==KenshiLib::AddHook(base+0x4D0A70,DeckSnapContactHook,&g_deckSnapContactOriginal);
+        Record(batteryContact?"SKY_BATTERY_SUPPORT direct=1 exactShip=1":"SKY_BATTERY_SUPPORT nativeContacts=1");
         const bool sigTown=
             MatchesCode(base+0x927040,0x40,0x5FDD7EC6U) &&
             MatchesCode(base+0x9279C0,0x40,0x7930522AU) &&

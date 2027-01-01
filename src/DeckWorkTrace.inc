@@ -95,7 +95,7 @@ namespace DeckWorkTrace
         Character* c=ai->me;
         const DeckContext member=memberFor(c);
         if(!member || &member->workTrace!=s || !member->liveShiftVerified || !member->shared ||
-           c->getAI()!=ai || !c->getStats() || c->getStats()->holdPositionMode() || !c->isUsingTurret.isNull()) return false;
+           c->inSomething!=IN_NOTHING || c->getAI()!=ai || !c->getStats() || c->getStats()->holdPositionMode() || !c->isUsingTurret.isNull()) return false;
         CharMovement* m=c->getMovement();
         HavokCharacter* h=m?m->havokCharacter:NULL;
         if(!h || h!=member->character || h->characterState==HavokCharacter::MANUAL ||

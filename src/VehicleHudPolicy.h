@@ -9,16 +9,17 @@ namespace VehicleHudPolicy
     // whole control strip, including both drop-down anchors, to row two.
     struct BridgeLayout
     {
-        enum { SpeedWidth=94, HeadingWidth=60, TrendWidth=26, AltWidth=80 };
-        int width,height,mode,speed,heading,trend,alt,controls,buttonY;
+        enum { SpeedWidth=94, HeadingWidth=60, TrendWidth=26, AltWidth=96, NudgeWidth=48 };
+        int width,height,mode,speed,heading,trend,alt,down,up,controls,buttonY;
         explicit BridgeLayout(int view)
         {
-            const bool stacked=view<966;
-            width=stacked?540:950;height=stacked?78:42;
-            const int origin=stacked?66:0;
+            const bool stacked=view<1086;
+            width=stacked?540:1070;height=stacked?78:42;
+            const int origin=stacked?6:0;
             mode=origin+6;speed=origin+118;heading=origin+226;
             trend=origin+300;alt=origin+328;
-            controls=stacked?6:416;buttonY=stacked?42:6;
+            down=origin+428;up=down+NudgeWidth+4;
+            controls=stacked?6:536;buttonY=stacked?42:6;
         }
     };
     inline const wchar_t* TrendLabel(int trend)

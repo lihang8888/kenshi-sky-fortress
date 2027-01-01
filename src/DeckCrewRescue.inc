@@ -46,7 +46,7 @@
         const DeckContext member=h?NativeDeckCharacter::registry.forCharacter(h):DeckContext();
         if(!member || member->person.getCharacter()!=c || member->platform.getBuilding()!=host ||
             !member->shared || !member->proxy || !member->liveShiftVerified || !member->deck.sourceReady() ||
-            m->movementMode!=MOVE_NORMAL || m->animationOverride || !c->canTakePlayerOrdersAtThisTime() || c->isCarryingSomething ||
+            c->inSomething!=IN_NOTHING || m->movementMode!=MOVE_NORMAL || m->animationOverride || !c->canTakePlayerOrdersAtThisTime() || c->isCarryingSomething ||
             !c->isUsingTurret.isNull() || h->characterState==HavokCharacter::MANUAL)
         { FreeFlightNotice(L"仅支持甲板上能独立行走、未背人且未操作设备的船员");return; }
         const DeckMembers roster=NativeDeckCharacter::registry.all();
@@ -70,7 +70,7 @@
             if(!om || om->havokCharacter!=peer->character) continue;
             const Vector p(om->pos.x,om->pos.y,om->pos.z);
             occupied.push_back(p);
-            if(!FollowEligible(other) || !DeckCrewFrame::neighbour(from,p,floor,om->getCurrentFloor())) continue;
+            if(!FollowEligible(other) || other->inSomething!=IN_NOTHING || !DeckCrewFrame::neighbour(from,p,floor,om->getCurrentFloor())) continue;
             Vector projected;
             const unsigned int k=member->deck.closest(p,projected);
             if(k!=~0U && DeckCrewFrame::nearSurface(p,projected,2) && member->proxy->validateFaceKey(k))

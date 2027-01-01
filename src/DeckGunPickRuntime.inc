@@ -22,17 +22,25 @@
         const Ogre::Quaternion inverse=host->getOrientation().Inverse();
         const Ogre::Vector3 start=inverse*(ray.getOrigin()-host->pos);
         const Ogre::Vector3 axis=inverse*dir;
+        bool upper=true,lower=true;
         if(fabs(axis.y)>1e-6f)
         {
+            const float top=(static_cast<float>(SkyBattery::Desk)+5-start.y)/axis.y;
+            const Ogre::Vector3 at=start+axis*top;
+            const float extra=8.0f/fabs(axis.y);
+            upper=top>=-extra && top<=limit+extra &&
+                ((fabs(fabs(at.z)-470)<=extra && fabs(at.x)<=355+extra) ||
+                 (fabs(fabs(at.x)-385)<=extra && fabs(fabs(at.z)-180)<=extra));
             // Guns occupy a small band below the main deck. Skip long handle
             // lookups for rays that never reach either battery.
             const float d=(-50.0f-start.y)/axis.y;
-            if(d< -20.0f/fabs(axis.y) || d>limit+20.0f/fabs(axis.y)) return false;
+            if(d< -20.0f/fabs(axis.y) || d>limit+20.0f/fabs(axis.y)) lower=false;
             const Ogre::Vector3 p=start+axis*d;
             if(fabs(fabs(p.x)-253)>26+20.0f/fabs(axis.y) ||
-               (fabs(p.z-696)>16+20.0f/fabs(axis.y) && fabs(p.z+865)>16+20.0f/fabs(axis.y))) return false;
+               (fabs(p.z-696)>16+20.0f/fabs(axis.y) && fabs(p.z+865)>16+20.0f/fabs(axis.y))) lower=false;
+            if(!upper && !lower) return false;
         }
-        for(int slot=0;slot<SkyGunDeck::SocketCount;++slot)
+        for(int slot=lower?0:SkyBattery::First;slot<(upper?SkyBattery::End:SkyBattery::First);++slot)
         {
             const MountedGunPick& bind=g_mountedGunPicks[slot];
             if(!bind.bound || !(TargetKey(bind.host)==hostId)) continue;

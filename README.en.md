@@ -8,7 +8,7 @@ A buildable, live-crew, all-terrain drivable mobile airship base mod and native 
 
 Powered by an **independent synchronized deck navmesh** and real-time actor/building motion sync, the Sky Fortress lets your squad walk, use multi-floor stairs, operate workbenches, sleep, fire turrets at ground targets, and board or disembark freely while the airship is flying, climbing, turning, or moored — **with no dedicated pilot required**.
 
-- [Steam Workshop](https://steamcommunity.com/sharedfiles/filedetails/?id=3861495070) · [0.0.46.224 changes and save compatibility](release/steam/CHANGELOG_0.0.46.224_EN.txt)
+- [Steam Workshop](https://steamcommunity.com/sharedfiles/filedetails/?id=3861495070) · [0.0.46.239 changelog](release/steam/CHANGELOG_0.0.46.239_EN.txt)
 - [GitHub Releases](https://github.com/lihang8888/kenshi-sky-fortress/releases)
 
 ---
@@ -111,7 +111,7 @@ powershell -ExecutionPolicy Bypass -File .\build\stage_steam_release.ps1 -Mode S
 - [`src/`](src/) — Native C++ plugin implementation, detour hooks, independent deck navmesh integration, HUD, and flight math headers
 - [`tests/`](tests/) — Offline C++ unit/regression test suites and `.zone` / save fixtures
 - [`mod/FloatingBaseMovementLab/`](mod/FloatingBaseMovementLab/) — `.mod` records, Sky Fortress & facility meshes/textures/colliders, config, and bundled docs
-- [`build/`](build/) — Procedural mesh/facility generators, `.mod` builder (`build_vehicle_records.py`), preview renderer, and release staging script
+- [`build/`](build/) — Procedural mesh/facility generators, `.mod` base generator and release validator (`build_vehicle_records.py`), preview renderer, and release staging script
 - [`release/steam/`](release/steam/) — Steam Workshop cover art, BBCode store descriptions, upload guide, and manifest
 - [`docs/`](docs/) — Engine reverse-engineering notes, design plans, and verification logs
 

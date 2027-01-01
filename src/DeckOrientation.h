@@ -18,6 +18,18 @@ namespace DeckOrientation
             out[2]=c*q[2]+s*q[0];out[3]=c*q[3]-s*q[1];
         }
     };
+    // Adjacent usage bases usually share the same original heading. The
+    // exact angle is the entire key. Never quantize a small turn.
+    struct BasisRotation
+    {
+        DeckRigid::Transform cached;
+        const DeckRigid::Transform& get(double angle)
+        {
+            if(cached.angle!=angle)
+                cached=DeckRigid::Transform(MovementControls::Vector(),MovementControls::Vector(),angle);
+            return cached;
+        }
+    };
     struct Result
     {
         float q[4];
@@ -42,6 +54,7 @@ namespace DeckOrientation
             Entry():owner(),tag(0),kind(BUILDING),initialHeading(0) { std::memset(local,0,sizeof(local));std::memset(basis.value,0,36); }
         };
         std::vector<Entry> last,pending;
+        BasisRotation basisRotation;
         DeckLocalMotion::Scope<Key> previous,next;
         bool ready,reuse;
         double end,start,heading;
@@ -96,8 +109,7 @@ namespace DeckOrientation
             if(r.hasAxes)
             {
                 e.basis=cached?p->basis:m;e.initialHeading=cached?p->initialHeading:start;
-                const MovementControls::Vector zero;
-                r.axes=e.basis.rotated(DeckRigid::Transform(zero,zero,heading-e.initialHeading));
+                r.axes=e.basis.rotated(basisRotation.get(heading-e.initialHeading));
                 if(!r.axes.valid()) { ++bypassed;return r; }
             }
             r.valid=true;
@@ -122,6 +134,7 @@ namespace DeckOrientation
             Entry():owner(),tag(0),heading(0),valid(false) { std::memset(base.value,0,36);std::memset(expected.value,0,36); }
         };
         std::vector<Entry> last,pending;
+        BasisRotation basisRotation;
         DeckLocalMotion::Scope<Key> previous,next;
         bool ready,reuse;
         double start,heading,end;
@@ -146,8 +159,7 @@ namespace DeckOrientation
                 !std::memcmp(observed.value,p->expected.value,36);
             e.owner=owner;e.tag=tag;
             e.base=cached?p->base:observed;e.heading=cached?p->heading:start;
-            e.expected=e.base.rotated(DeckRigid::Transform(MovementControls::Vector(),
-                MovementControls::Vector(),heading-e.heading));
+            e.expected=e.base.rotated(basisRotation.get(heading-e.heading));
             const DeckRigid::Matrix ordinary=observed.rotated(delta);
             double d2=0;
             for(unsigned int j=0;j<9;++j)

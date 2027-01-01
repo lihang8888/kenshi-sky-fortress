@@ -27,13 +27,14 @@
         enum { MAX_PUMP_HOSES = 4 };
         Ogre::SceneNode* pumpIntakes[MAX_PUMP_HOSES];
         Ogre::SceneNode* pumpHoseSegs[MAX_PUMP_HOSES][VehicleAltitude::MOORING_CATENARY_SEGMENTS];
-        bool pumpHoseInit;
+        int hosesBuilt,hosesActive;
+        DWORD hoseFailure;
         float pumpHoseDeploy;
         enum { STAIR_SECTIONS = 4, STAIR_MAX_APRONS = 4 };
         Ogre::SceneNode *stairRoot,*stairGantry,*stairApron,*stairCableL,*stairCableR;
         Ogre::SceneNode *stairSections[STAIR_SECTIONS],*stairApronPool[STAIR_MAX_APRONS];
         bool stairPoolReady;
-        unsigned int stairVisualVersion;
+        VehicleVisualUpdates::StairState stairs;
         std::vector<Ogre::Entity*> stairEntities;
         struct StairDeckSlab
         {
@@ -57,9 +58,9 @@
         std::vector<Ogre::SceneNode*> allNodes;
         std::vector<Ogre::Entity*> entities;
         VehicleVisualRig() : scene(NULL), root(NULL), bladeCount(0), mooringVisualActive(false),
-            pumpHoseInit(false), pumpHoseDeploy(0.0f),
+            hosesBuilt(0), hosesActive(0), hoseFailure(0), pumpHoseDeploy(0.0f),
             stairRoot(NULL), stairGantry(NULL), stairApron(NULL),
-            stairCableL(NULL), stairCableR(NULL), stairPoolReady(false), stairVisualVersion(0),
+            stairCableL(NULL), stairCableR(NULL), stairPoolReady(false),
             stairOriginLocal(Ogre::Vector3::ZERO), stairHingeLocal(Ogre::Vector3::ZERO),
             stairBaseRot(Ogre::Quaternion::IDENTITY), stairPitch(0.9425f), stairTotalLen(100.0f),
             stairUpperLen(56.0f), stairLowerLen(54.0f), stairWalkWidth(36.0f), stairFromWinch(false),
@@ -108,36 +109,78 @@
     float g_wpSpin=0.0f;
     bool g_wpBeaconLogged=false;
 
+    bool g_hullResourcesReady=false;
+    DWORD g_resourceAttempt=0;
+    std::map<std::string,DWORD> g_rigFailures;
+
+    const char* MissingVisualMesh(Ogre::ResourceGroupManager& rgm)
+    {
+        static const char* const files[]={
+            "FBSkyAnchor.mesh","FBSkyBatteryCopper.mesh","FBSkyBatteryDetail.mesh","FBSkyBatteryGlow.mesh",
+            "FBSkyBatteryPit.mesh","FBSkyBoom.mesh","FBSkyCable.mesh","FBSkyCorePiston.mesh",
+            "FBSkyCoreRotor.mesh","FBSkyEnvelope.mesh","FBSkyGantry.mesh","FBSkyKeelIron.mesh",
+            "FBSkyLowerAccent.mesh","FBSkyLowerCopper.mesh","FBSkyMast.mesh","FBSkyOxide.mesh",
+            "FBSkyPatch.mesh","FBSkyPowerCopper.mesh","FBSkyPowerDetail.mesh","FBSkyPowerPit.mesh",
+            "FBSkyRam.mesh","FBSkyScute.mesh","FBSkySheet.mesh","FBSkyStairDeck.mesh",
+            "FBSkyStairFlight.mesh","FBSkySteamPuff.mesh","FBSkyWaterCopper.mesh","FBSkyWaterDetail.mesh",
+            "FBSkyWaterPlate.mesh","FBSkyWaypointArrow.mesh","FBSkyWaypointRing.mesh","SkyFortressHull.mesh"
+        };
+        for(size_t i=0;i<sizeof(files)/sizeof(files[0]);++i)
+            if(!rgm.resourceExistsInAnyGroup(files[i])) return files[i];
+        return NULL;
+    }
+
+    bool OgreDirectory(const std::wstring& path,std::string& encoded)
+    {
+        const int len=WideCharToMultiByte(CP_ACP,0,path.c_str(),-1,NULL,0,NULL,NULL);
+        if(len<=1) return false;
+        encoded.resize(len);
+        if(!WideCharToMultiByte(CP_ACP,0,path.c_str(),-1,&encoded[0],len,NULL,NULL)) return false;
+        encoded.resize(len-1);
+        std::vector<wchar_t> check(path.size()+1);
+        return MultiByteToWideChar(CP_ACP,0,encoded.c_str(),-1,&check[0],static_cast<int>(check.size())) &&
+            path==&check[0];
+    }
+
     inline void EnsureSkyHullResourcePath()
     {
-        static bool checked=false;
-        if(checked) return;
-        checked=true;
+        if(g_hullResourcesReady) return;
+        const DWORD now=GetTickCount();
+        if(g_resourceAttempt && now-g_resourceAttempt<2000UL) return;
+        g_resourceAttempt=now;
         try
         {
             Ogre::ResourceGroupManager& rgm=Ogre::ResourceGroupManager::getSingleton();
-            if(rgm.resourceExistsInAnyGroup("FBSkyEnvelope.mesh")) return;
+            if(!MissingVisualMesh(rgm)) { g_hullResourcesReady=true;return; }
             HMODULE selfMod=NULL;
             if(!GetModuleHandleExW(
                 GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                reinterpret_cast<LPCWSTR>(&EnsureSkyHullResourcePath), &selfMod) || !selfMod) return;
-            wchar_t wpath[MAX_PATH];
-            const DWORD n=GetModuleFileNameW(selfMod, wpath, MAX_PATH);
-            if(!n || n>=MAX_PATH) return;
-            std::wstring dir(wpath, n);
+                reinterpret_cast<LPCWSTR>(&EnsureSkyHullResourcePath), &selfMod) || !selfMod) throw std::runtime_error("module unavailable");
+            std::vector<wchar_t> wpath(32768);
+            const DWORD n=GetModuleFileNameW(selfMod,&wpath[0],static_cast<DWORD>(wpath.size()));
+            if(!n || n>=wpath.size()) throw std::runtime_error("module path unavailable");
+            std::wstring dir(&wpath[0], n);
             const size_t slash=dir.find_last_of(L"\\/");
             if(slash==std::wstring::npos) return;
             dir.resize(slash+1);
             dir+=L"buildings\\SkyFortress";
-            const int len=WideCharToMultiByte(CP_ACP, 0, dir.c_str(), -1, NULL, 0, NULL, NULL);
-            if(len<=1) return;
-            std::string apath(len, '\0');
-            WideCharToMultiByte(CP_ACP, 0, dir.c_str(), -1, &apath[0], len, NULL, NULL);
-            apath.resize(len-1);
-            rgm.addResourceLocation(apath, "FileSystem", "General", false);
+            std::string apath;
+            if(!OgreDirectory(dir,apath))
+            {
+                const DWORD count=GetShortPathNameW(dir.c_str(),&wpath[0],static_cast<DWORD>(wpath.size()));
+                if(!count || count>=wpath.size() || !OgreDirectory(&wpath[0],apath))
+                    throw std::runtime_error("resource directory not representable in Windows code page");
+            }
+            if(!rgm.resourceLocationExists(apath,"General"))
+                rgm.addResourceLocation(apath, "FileSystem", "General", false);
             rgm.initialiseResourceGroup("General");
+            const char* missing=MissingVisualMesh(rgm);
+            g_hullResourcesReady=!missing;
+            if(missing) Record(std::string("VEHICLE_RESOURCES_WAIT missing=")+missing);
+            else Record("VEHICLE_RESOURCES_READY");
         }
-        catch(...) {}
+        catch(const std::exception& e) { Record(std::string("VEHICLE_RESOURCES_WAIT error=")+e.what()); }
+        catch(...) { Record("VEHICLE_RESOURCES_WAIT unknown_error"); }
     }
 
     inline bool EnsureSurfaceMaterial(const char* matName, const char* diffuseTex, const char* normalTex, float glossMult,float tiling=1.0f)
@@ -332,9 +375,9 @@
         for(int i=0;i<VehicleVisualRig::STAIR_SECTIONS;++i) rig.stairSections[i]=NULL;
         for(int i=0;i<VehicleVisualRig::STAIR_MAX_APRONS;++i) rig.stairApronPool[i]=NULL;
         rig.stairPoolReady=false;
-        rig.stairVisualVersion=0;
+        rig.stairs=VehicleVisualUpdates::StairState();
         rig.mooringVisualActive=false;
-        rig.pumpHoseInit=false;
+        rig.hosesBuilt=rig.hosesActive=0;rig.hoseFailure=0;
         rig.pumpHoseDeploy=0.0f;
         for(int i=0;i<VehicleVisualRig::MAX_PUMP_HOSES;++i)
         {
@@ -474,11 +517,11 @@
         float phase;
         float spinSpeed;
         float steamAge[6];
-        bool glowActive;
+        bool glowActive,coreInitialized;
         std::vector<Ogre::Entity*> entities;
         FacilityVisualRig()
             : scene(NULL), root(NULL), kind(0), glowEnt(NULL),
-              phase(0.0f), spinSpeed(0.0f), glowActive(true)
+              phase(0.0f), spinSpeed(0.0f), glowActive(true),coreInitialized(false)
         {
             for(int i=0;i<2;++i) rotors[i]=NULL;
             for(int i=0;i<4;++i) pistons[i]=NULL;
@@ -486,7 +529,64 @@
         }
     };
     std::map<hand, FacilityVisualRig> g_facilityVisuals;
+    // Only visual facilities are retained across frames. The motion/navigation
+    // cache remains authoritative and is never populated from this list.
+    struct VisualFacilities
+    {
+        std::vector<hand> handles;
+        DWORD stamp;
+        LONG physical;
+        unsigned int frame;
+        bool valid;
+        VisualFacilities():stamp(0),physical(0),frame(0),valid(false) {}
+    };
+    unsigned int g_visualFrame=0;
+    std::map<TargetKey,VisualFacilities> g_visualFacilities;
+    std::map<TargetKey,DWORD> g_facilityFailures;
+
+    const std::vector<hand>& VisualFacilityHandles(Building* ship,DWORD now)
+    {
+        VisualFacilities& list=g_visualFacilities[TargetKey(ship->getHandle())];
+        list.frame=g_visualFrame;
+        const LONG epoch=InterlockedCompareExchange(&g_deckChildPhysicalEpoch,0,0);
+        // Coalesce bursts of unrelated world geometry changes while streaming.
+        if(VehicleDiscovery::RefreshFacilities(list.valid,now-list.stamp,epoch!=list.physical))
+        {
+            std::vector<Building*> children;
+            GetCachedDeckChildBuildings(ship,reinterpret_cast<intptr_t>(GetModuleHandleW(NULL)),children,false);
+            list.valid=false;
+            list.handles.clear();
+            for(size_t i=0;i<children.size();++i)
+            {
+                Building* child=children[i];
+                if(!child || child->isDestroyed()) continue;
+                GameData* data=child->getGameData();
+                if(data && VehicleCatalog::ShipFacility(data->stringID))
+                    list.handles.push_back(child->getHandle());
+            }
+            list.physical=epoch;list.stamp=now;list.valid=true;
+        }
+        return list.handles;
+    }
+
+    Building* VisualFacility(const hand& h)
+    {
+        Building* b=h.getBuilding();
+        if(!b || b->isDestroyed() || !b->isPhysical() || !(TargetKey(b->getHandle())==TargetKey(h))) return NULL;
+        const Building::ConstructionState* state=b->getBuildState();
+        return state && (!state->isComplete || state->isDismantled)?NULL:b;
+    }
+
     float g_blueGlowPulsePhase=0.0f;
+
+    Ogre::Entity* NewFacilityEntity(FacilityVisualRig& rig,Ogre::SceneNode* node,const char* mesh)
+    {
+        if(!node) throw std::runtime_error("facility node missing");
+        Ogre::Entity* ent=rig.scene->createEntity(mesh,Ogre::ResourceGroupManager::AUTODETECT_RESOURCE_GROUP_NAME,Ogre::SCENE_DYNAMIC);
+        if(!ent) throw std::runtime_error(mesh);
+        rig.entities.push_back(ent);
+        return ent;
+    }
 
     void DestroyFacilityVisual(FacilityVisualRig& rig)
     {
@@ -523,7 +623,7 @@
     {
         for(std::map<hand, FacilityVisualRig>::iterator it=g_facilityVisuals.begin();it!=g_facilityVisuals.end();++it)
             DestroyFacilityVisual(it->second);
-        g_facilityVisuals.clear();
+        g_facilityVisuals.clear();g_visualFacilities.clear();g_facilityFailures.clear();
     }
 
     void ClearVehicleVisuals()
@@ -532,6 +632,7 @@
         for(std::map<std::string, VehicleVisualRig>::iterator it=g_vehicleVisuals.begin();it!=g_vehicleVisuals.end();++it)
             DestroyVisualRig(it->second);
         g_vehicleVisuals.clear();
+        g_rigFailures.clear();g_hullResourcesReady=false;g_resourceAttempt=0;
         ClearFacilityVisuals();
         ClearWaypointBeacon();
     }
@@ -541,7 +642,8 @@
         if(!rig.scene || !node || !meshName) return NULL;
         Ogre::Entity* ent=rig.scene->createEntity(meshName,
             Ogre::ResourceGroupManager::AUTODETECT_RESOURCE_GROUP_NAME, Ogre::SCENE_DYNAMIC);
-        if(!ent) return NULL;
+        if(!ent) throw std::runtime_error(meshName);
+        rig.entities.push_back(ent);
         // Override only our rig instances. Native world windmills keep their materials.
         if(rig.windmillMaterial && std::strncmp(meshName,"windmill03",10)==0)
         {
@@ -550,7 +652,6 @@
             catch(...) { Record(std::string("VEHICLE_FAN_MATERIAL_ERROR mesh=")+meshName); }
         }
         node->attachObject(ent);
-        rig.entities.push_back(ent);
         return ent;
     }
 
@@ -564,6 +665,7 @@
         const Ogre::Vector3& p,float scale)
     {
         Ogre::SceneNode* node=parent->createChildSceneNode(Ogre::SCENE_DYNAMIC,p,Ogre::Quaternion::IDENTITY);
+        if(!node) throw std::runtime_error("rig node missing");
         node->setScale(scale,scale,scale);
         if(mesh && !AttachVisualEntity(rig,node,mesh)) throw std::runtime_error(mesh);
         return node;
@@ -663,12 +765,13 @@
         if(!isSkyFortress && !isFlatDeck) return false;
         Ogre::SceneManager* scene=b->rootNode->getCreator();
         Ogre::SceneNode* dynRoot=scene->getRootSceneNode(Ogre::SCENE_DYNAMIC);
-        if(!dynRoot) return false;
+        if(!dynRoot) { Record("VEHICLE_VISUALS_WAIT dynamic_root uid="+uid);return false; }
         rig=VehicleVisualRig();
         rig.target=b->getHandle();
         rig.scene=scene;
         try
         {
+            rig.entities.reserve(80);
             rig.root=dynRoot->createChildSceneNode(Ogre::SCENE_DYNAMIC,
                 b->rootNode->getPosition(), b->rootNode->getOrientation());
             if(!rig.root) throw std::runtime_error("visual root node null");
@@ -743,6 +846,12 @@
             DestroyVisualRig(rig);
             return false;
         }
+        catch(...)
+        {
+            Record("VEHICLE_VISUALS_ERROR unknown uid="+uid);
+            DestroyVisualRig(rig);
+            return false;
+        }
     }
 
     Ogre::SceneNode* CreateStairEntityNode(VehicleVisualRig& rig,const char* meshName,const char* matName,
@@ -754,7 +863,7 @@
         {
             Ogre::Entity* ent=rig.scene->createEntity(meshName,
                 Ogre::ResourceGroupManager::AUTODETECT_RESOURCE_GROUP_NAME,Ogre::SCENE_DYNAMIC);
-            if(ent) { ApplyEntityMaterial(ent,matName); node->attachObject(ent); rig.entities.push_back(ent); }
+            if(ent) { rig.entities.push_back(ent); ApplyEntityMaterial(ent,matName); node->attachObject(ent); }
         }
         catch(...) {}
         return node;
@@ -780,20 +889,23 @@
     void SyncStairVisuals(VehicleVisualRig& rig,Building* b)
     {
         if(!rig.scene || !rig.root || !b) return;
-        unsigned int version=0;
-        VehicleStairTower::Plan plan;
-        bool visible=false;
-        float progress=1.0f;
-        GangwayVisualSnapshot(version,plan,visible,progress);
-        if(rig.stairVisualVersion!=version)
+        const VehicleStairTower::Plan& plan=g_ramp.plan;
+        const bool owner=GangwayOpen() && plan.valid && plan.slabs.size()>=2 &&
+            TargetKey(g_ramp.ship)==TargetKey(rig.target) && GangwayShip()==b;
+        const unsigned int version=g_ramp.visualVersion;
+        const float progress=g_ramp.unfoldProgress;
+        const VehicleVisualUpdates::StairAction action=rig.stairs.action(owner,version,progress);
+        if(action==VehicleVisualUpdates::Keep) return;
+        if(action==VehicleVisualUpdates::Hide)
         {
-            rig.stairVisualVersion=version;
+            if(rig.stairRoot) rig.stairRoot->setVisible(false);
+            rig.stairs=VehicleVisualUpdates::StairState();
             rig.stairAprons.clear();
-            if(!visible || plan.slabs.size()<2)
-            {
-                if(rig.stairRoot) rig.stairRoot->setVisible(false);
-                return;
-            }
+            return;
+        }
+        if(action==VehicleVisualUpdates::Rebuild)
+        {
+            rig.stairAprons.clear();
             EnsureStairVisualPool(rig);
             const Ogre::Quaternion invShip=b->getOrientation().Inverse();
             const Ogre::Vector3 shipPos=b->pos;
@@ -822,7 +934,7 @@
                 rig.stairAprons.push_back(item);
             }
         }
-        if(!visible || !rig.stairPoolReady) { if(rig.stairRoot) rig.stairRoot->setVisible(false); return; }
+        if(!rig.stairPoolReady) return;
         rig.stairRoot->setVisible(true);
 
         // Stage 1 (0.00 -> 0.30): slide horizontally outward from deck + gently tilt down to stair pitch.
@@ -903,9 +1015,32 @@
             cables[side]->setOrientation(Ogre::Vector3::UNIT_Y.getRotationTo(d/len));
             cables[side]->setScale(0.75f,len,0.75f);
         }
+        rig.stairs.applied(version,progress);
     }
 
-    void AnimateAirship(VehicleVisualRig& rig,Building* b,float dt,double speed,double vertical,float climbLoad,float power)
+    void EnsureHosePart(VehicleVisualRig& rig,Ogre::SceneNode*& part,const char* mesh,const char* mat,float scale)
+    {
+        if(part) return;
+        Ogre::SceneNode* node=RigPart(rig,rig.root,NULL,Ogre::Vector3::ZERO,scale);
+        const size_t owned=rig.entities.size();
+        try
+        {
+            ApplyEntityMaterial(AttachVisualEntity(rig,node,mesh),mat);
+            node->setVisible(false);
+            part=node;
+        }
+        catch(...)
+        {
+            try { rig.scene->destroySceneNode(node); } catch(...) {}
+            if(rig.entities.size()>owned)
+            {
+                try { rig.scene->destroyEntity(rig.entities.back());rig.entities.pop_back(); } catch(...) {}
+            }
+            throw;
+        }
+    }
+
+    void AnimateAirship(VehicleVisualRig& rig,Building* b,const std::vector<hand>& facilities,float dt,double speed,double vertical,float climbLoad,float power)
     {
         const bool parked=CurrentMooring(b) && (!FlightMotionActive() || g_altMooredAdjust);
         SyncStairVisuals(rig,b);
@@ -1028,48 +1163,50 @@
         // Moored Water Pump suction hoses extending from derrick reels down to terrain/water surface
         const bool pumpActive=(parked && rig.extension>0.25f);
         rig.pumpHoseDeploy=(std::max)(0.0f,(std::min)(1.0f,rig.pumpHoseDeploy+(pumpActive?dt*0.85f:-dt*2.0f)));
-        if(rig.pumpHoseDeploy>0.01f || rig.pumpHoseInit)
+        const float hoseShoot=VehicleStation::Smooth(rig.pumpHoseDeploy);
+        if(hoseShoot>0.01f || rig.hosesActive)
         {
-            std::vector<Building*> children;
-            GetCachedDeckChildBuildings(b,reinterpret_cast<intptr_t>(GetModuleHandleW(NULL)),children,false);
-            std::vector<Building*> pumps;
-            for(size_t ci=0;ci<children.size() && pumps.size()<VehicleVisualRig::MAX_PUMP_HOSES;++ci)
+            Building* pumps[VehicleVisualRig::MAX_PUMP_HOSES];
+            int count=0;
+            if(hoseShoot>0.01f)
             {
-                Building* cb=children[ci];
-                if(!cb || cb->isDestroyed() || !cb->isPhysical() || !VehicleCatalog::WaterPump(TemplateID(cb))) continue;
-                const Building::ConstructionState* st=cb->getBuildState();
-                if(st && (!st->isComplete || st->isDismantled)) continue;
-                pumps.push_back(cb);
-            }
-            if(!pumps.empty() && rig.pumpHoseDeploy>0.01f && !rig.pumpHoseInit && rig.root)
-            {
-                rig.pumpHoseInit=true;
-                for(int hk=0;hk<VehicleVisualRig::MAX_PUMP_HOSES;++hk)
+                for(size_t ci=0;ci<facilities.size() && count<VehicleVisualRig::MAX_PUMP_HOSES;++ci)
                 {
-                    rig.pumpIntakes[hk]=RigPart(rig,rig.root,NULL,Ogre::Vector3::ZERO,0.75f);
-                    ApplyEntityMaterial(AttachVisualEntity(rig,rig.pumpIntakes[hk],"FBSkyAnchor.mesh"),"FBSkyPaint");
-                    rig.pumpIntakes[hk]->setVisible(false);
-                    for(int s=0;s<VehicleAltitude::MOORING_CATENARY_SEGMENTS;++s)
-                    {
-                        rig.pumpHoseSegs[hk][s]=RigPart(rig,rig.root,NULL,Ogre::Vector3::ZERO,1.0f);
-                        ApplyEntityMaterial(AttachVisualEntity(rig,rig.pumpHoseSegs[hk][s],"FBSkyCable.mesh"),"FBSkyIron");
-                        rig.pumpHoseSegs[hk][s]->setVisible(false);
-                    }
+                    Building* cb=VisualFacility(facilities[ci]);
+                    GameData* data=cb?cb->getGameData():NULL;
+                    if(data && VehicleCatalog::WaterPump(data->stringID)) pumps[count++]=cb;
                 }
             }
-            if(rig.pumpHoseInit)
+            const int segCount=VehicleAltitude::MOORING_CATENARY_SEGMENTS;
+            // Allocate one intake and its ten segments per actual pump, then reuse.
+            while(rig.hosesBuilt<count)
             {
-                const int segCount=VehicleAltitude::MOORING_CATENARY_SEGMENTS;
-                const float hoseShoot=VehicleStation::Smooth(rig.pumpHoseDeploy);
-                const Ogre::Quaternion invShip=b->getOrientation().Inverse();
-                for(int hk=0;hk<VehicleVisualRig::MAX_PUMP_HOSES;++hk)
+                const int hk=rig.hosesBuilt;
+                if(rig.hoseFailure && GetTickCount()-rig.hoseFailure<2000UL) { count=hk;break; }
+                try
                 {
-                    if(hk>=static_cast<int>(pumps.size()) || hoseShoot<=0.01f)
-                    {
-                        if(rig.pumpIntakes[hk]) rig.pumpIntakes[hk]->setVisible(false);
-                        for(int s=0;s<segCount;++s) if(rig.pumpHoseSegs[hk][s]) rig.pumpHoseSegs[hk][s]->setVisible(false);
-                        continue;
-                    }
+                    EnsureHosePart(rig,rig.pumpIntakes[hk],"FBSkyAnchor.mesh","FBSkyPaint",0.75f);
+                    for(int s=0;s<segCount;++s)
+                        EnsureHosePart(rig,rig.pumpHoseSegs[hk][s],"FBSkyCable.mesh","FBSkyIron",1.0f);
+                    ++rig.hosesBuilt;rig.hoseFailure=0;
+                }
+                catch(...)
+                {
+                    rig.hoseFailure=GetTickCount();count=hk;
+                    Record("VEHICLE_HOSE_VISUAL_WAIT uid="+VehicleUID(b));break;
+                }
+            }
+            for(int hk=count;hk<rig.hosesActive;++hk)
+            {
+                rig.pumpIntakes[hk]->setVisible(false);
+                for(int s=0;s<segCount;++s) rig.pumpHoseSegs[hk][s]->setVisible(false);
+            }
+            rig.hosesActive=count;
+            if(count)
+            {
+                const Ogre::Quaternion invShip=b->getOrientation().Inverse();
+                for(int hk=0;hk<count;++hk)
+                {
                     Building* pb=pumps[hk];
                     const Ogre::Vector3 reelWorld=pb->pos+pb->getOrientation()*Ogre::Vector3(28.0f,15.0f,0.0f);
                     const Ogre::Vector3 reelLocal=invShip*(reelWorld-b->pos);
@@ -1117,6 +1254,12 @@
         if(!WorldLive()) { ClearVehicleVisuals(); return; }
         if(ou->isLoadingFromASaveGame()) return;
         const float simDt=VehicleSimDt(elapsed);
+        const DWORD visualNow=GetTickCount();
+        ++g_visualFrame;
+        for(std::map<TargetKey,DWORD>::iterator it=g_facilityFailures.begin();it!=g_facilityFailures.end();)
+            if(visualNow-it->second>=2000UL) g_facilityFailures.erase(it++);else ++it;
+        for(std::map<std::string,DWORD>::iterator it=g_rigFailures.begin();it!=g_rigFailures.end();)
+            if(visualNow-it->second>=1000UL) g_rigFailures.erase(it++);else ++it;
         for(std::map<std::string, VehicleVisualRig>::iterator it=g_vehicleVisuals.begin();it!=g_vehicleVisuals.end();)
         {
             Building* b=it->second.target.getBuilding();
@@ -1128,7 +1271,8 @@
             else ++it;
         }
 
-        std::vector<Building*> activeVehicles;
+        static std::vector<Building*> activeVehicles;
+        activeVehicles.clear();
         Building* controlled=g_target.getBuilding();
         if(OwnVehicle(controlled) && controlled->isPhysical() && controlled->rootNode) activeVehicles.push_back(controlled);
         for(std::map<std::string, hand>::const_iterator it=g_vehicles.begin();it!=g_vehicles.end();++it)
@@ -1147,15 +1291,19 @@
             std::map<std::string, VehicleVisualRig>::iterator found=g_vehicleVisuals.find(uid);
             if(found==g_vehicleVisuals.end())
             {
+                if(g_rigFailures.count(uid)) continue;
                 VehicleVisualRig created;
-                if(CreateVisualRig(b, uid, created))
-                    found=g_vehicleVisuals.insert(std::make_pair(uid, created)).first;
-                else continue;
+                if(!CreateVisualRig(b, uid, created))
+                {
+                    g_rigFailures[uid]=visualNow;
+                    g_hullResourcesReady=false;
+                    continue;
+                }
+                found=g_vehicleVisuals.insert(std::make_pair(uid, created)).first;
             }
             VehicleVisualRig& rig=found->second;
             if(!rig.root) continue;
-            rig.root->setPosition(b->rootNode->getPosition());
-            rig.root->setOrientation(b->rootNode->getOrientation());
+            VehicleVisualUpdates::SyncRoot(rig.root,b->rootNode);
             const Vector motion=b==controlled?g_freeFlight.velocity():Vector();
             const Ogre::Vector3 bow=b->getOrientation()*Ogre::Vector3::UNIT_Z;
             const double vertSpeed=motion.y;
@@ -1170,7 +1318,7 @@
                     climbLoad=(std::max)(climbLoad,manualLoad);
                 }
             }
-            if(rig.large) AnimateAirship(rig,b,simDt,motion.x*bow.x+motion.z*bow.z,vertSpeed,climbLoad,
+            if(rig.large) AnimateAirship(rig,b,VisualFacilityHandles(b,visualNow),simDt,motion.x*bow.x+motion.z*bow.z,vertSpeed,climbLoad,
                 uid==g_stationUID?g_station.fraction:0.0f);
             else AnimateAuxiliaryFans(rig,simDt,motion.x*bow.x+motion.z*bow.z,
                 uid==g_stationUID?g_station.fraction:0.0f);
@@ -1423,39 +1571,38 @@
         // Sync & animate multi-material, glowing blue, rotating/pumping & steaming shipboard facility visuals
         for(std::map<hand, FacilityVisualRig>::iterator fit=g_facilityVisuals.begin();fit!=g_facilityVisuals.end();)
         {
-            Building* cb=fit->first.getBuilding();
-            if(!cb || cb->isDestroyed() || !cb->isPhysical() || !cb->rootNode || cb->rootNode->getCreator()!=fit->second.scene)
+            Building* cb=VisualFacility(fit->first);
+            if(!cb || !cb->rootNode || cb->rootNode->getCreator()!=fit->second.scene)
             {
                 DestroyFacilityVisual(fit->second);
                 g_facilityVisuals.erase(fit++);
             }
             else ++fit;
         }
-        if(simDt>0.0f)
+        if(simDt>0.0f && !g_facilityVisuals.empty())
         {
             g_blueGlowPulsePhase=fmodf(g_blueGlowPulsePhase+simDt*2.1f, 6.2831853f);
             SetEmissiveBrightness("FBSkyBlueGlow", 0.78f+0.18f*sinf(g_blueGlowPulsePhase));
         }
-        const intptr_t exeBase=reinterpret_cast<intptr_t>(GetModuleHandleW(NULL));
         for(size_t si=0;si<activeVehicles.size();++si)
         {
             Building* ship=activeVehicles[si];
             if(!ship || !ship->rootNode) continue;
-            std::vector<Building*> children;
-            GetCachedDeckChildBuildings(ship, exeBase, children, false);
+            const std::vector<hand>& children=VisualFacilityHandles(ship,visualNow);
             for(size_t ci=0;ci<children.size();++ci)
             {
-                Building* cb=children[ci];
-                if(!cb || cb->isDestroyed() || !cb->isPhysical() || !cb->rootNode || !cb->rootNode->getCreator()) continue;
-                const Building::ConstructionState* st=cb->getBuildState();
-                if(st && (!st->isComplete || st->isDismantled)) continue;
-                const std::string tmpl=TemplateID(cb);
+                Building* cb=VisualFacility(children[ci]);
+                if(!cb || !cb->rootNode || !cb->rootNode->getCreator()) continue;
+                GameData* data=cb->getGameData();
+                if(!data) continue;
+                const std::string& tmpl=data->stringID;
                 const int fkind=VehicleCatalog::PowerCore(tmpl)?1:(VehicleCatalog::BatteryBay(tmpl)?2:(VehicleCatalog::WaterPump(tmpl)?3:0));
                 if(fkind==0) continue;
                 const hand ch=cb->getHandle();
                 std::map<hand, FacilityVisualRig>::iterator ffound=g_facilityVisuals.find(ch);
                 if(ffound==g_facilityVisuals.end())
                 {
+                    if(g_facilityFailures.count(TargetKey(ch))) continue;
                     Ogre::SceneManager* scene=cb->rootNode->getCreator();
                     Ogre::SceneNode* dynRoot=scene?scene->getRootSceneNode(Ogre::SCENE_DYNAMIC):NULL;
                     if(!dynRoot) continue;
@@ -1467,6 +1614,7 @@
                     {
                         EnsureSkyHullResourcePath();
                         EnsureFacilityMaterials();
+                        created.entities.reserve(15);
                         created.root=dynRoot->createChildSceneNode(Ogre::SCENE_DYNAMIC, cb->rootNode->getPosition(), cb->rootNode->getOrientation());
                         if(!created.root) throw std::runtime_error("facility root null");
                         const char* staticMeshes[4]={NULL,NULL,NULL,NULL};
@@ -1496,14 +1644,10 @@
                         }
                         for(int mk=0;mk<staticCount;++mk)
                         {
-                            Ogre::Entity* ent=scene->createEntity(staticMeshes[mk], Ogre::ResourceGroupManager::AUTODETECT_RESOURCE_GROUP_NAME, Ogre::SCENE_DYNAMIC);
-                            if(ent)
-                            {
-                                ApplyEntityMaterial(ent, staticMats[mk]);
-                                created.root->attachObject(ent);
-                                created.entities.push_back(ent);
-                                if(fkind==2 && mk==3) created.glowEnt=ent;
-                            }
+                            Ogre::Entity* ent=NewFacilityEntity(created,created.root,staticMeshes[mk]);
+                            ApplyEntityMaterial(ent, staticMats[mk]);
+                            created.root->attachObject(ent);
+                            if(fkind==2 && mk==3) created.glowEnt=ent;
                         }
                         if(fkind==1)
                         {
@@ -1511,21 +1655,21 @@
                             {
                                 const float rx=(rk==0)?-16.0f:16.0f;
                                 created.rotors[rk]=created.root->createChildSceneNode(Ogre::SCENE_DYNAMIC, Ogre::Vector3(rx, 3.2f, -6.0f), Ogre::Quaternion::IDENTITY);
-                                Ogre::Entity* ent=scene->createEntity("FBSkyCoreRotor.mesh", Ogre::ResourceGroupManager::AUTODETECT_RESOURCE_GROUP_NAME, Ogre::SCENE_DYNAMIC);
-                                if(ent && created.rotors[rk]) { ApplyEntityMaterial(ent, "FBSkySheet"); created.rotors[rk]->attachObject(ent); created.entities.push_back(ent); }
+                                Ogre::Entity* ent=NewFacilityEntity(created,created.rotors[rk],"FBSkyCoreRotor.mesh");
+                                ApplyEntityMaterial(ent, "FBSkySheet"); created.rotors[rk]->attachObject(ent);
                             }
                             const float pistonZ[4]={-19.0f, -10.0f, -1.0f, 8.0f};
                             for(int pk=0;pk<4;++pk)
                             {
                                 created.pistons[pk]=created.root->createChildSceneNode(Ogre::SCENE_DYNAMIC, Ogre::Vector3(0.0f, 2.8f, pistonZ[pk]), Ogre::Quaternion::IDENTITY);
-                                Ogre::Entity* ent=scene->createEntity("FBSkyCorePiston.mesh", Ogre::ResourceGroupManager::AUTODETECT_RESOURCE_GROUP_NAME, Ogre::SCENE_DYNAMIC);
-                                if(ent && created.pistons[pk]) { ApplyEntityMaterial(ent, "FBSkyIron"); created.pistons[pk]->attachObject(ent); created.entities.push_back(ent); }
+                                Ogre::Entity* ent=NewFacilityEntity(created,created.pistons[pk],"FBSkyCorePiston.mesh");
+                                ApplyEntityMaterial(ent, "FBSkyIron"); created.pistons[pk]->attachObject(ent);
                             }
                             for(int sk=0;sk<6;++sk)
                             {
                                 created.steam[sk]=created.root->createChildSceneNode(Ogre::SCENE_DYNAMIC, Ogre::Vector3(0.0f, 6.0f, 0.0f), Ogre::Quaternion::IDENTITY);
-                                Ogre::Entity* ent=scene->createEntity("FBSkySteamPuff.mesh", Ogre::ResourceGroupManager::AUTODETECT_RESOURCE_GROUP_NAME, Ogre::SCENE_DYNAMIC);
-                                if(ent && created.steam[sk]) { ent->setRenderQueueGroup(83); ent->setCastShadows(false); ApplyEntityMaterial(ent, "FBSkySteam"); created.steam[sk]->attachObject(ent); created.entities.push_back(ent); created.steam[sk]->setVisible(false); }
+                                Ogre::Entity* ent=NewFacilityEntity(created,created.steam[sk],"FBSkySteamPuff.mesh");
+                                ent->setRenderQueueGroup(83); ent->setCastShadows(false); ApplyEntityMaterial(ent, "FBSkySteam"); created.steam[sk]->attachObject(ent); created.steam[sk]->setVisible(false);
                             }
                         }
                         ffound=g_facilityVisuals.insert(std::make_pair(ch, created)).first;
@@ -1533,17 +1677,19 @@
                     catch(...)
                     {
                         DestroyFacilityVisual(created);
+                        g_facilityFailures[TargetKey(ch)]=visualNow;
+                        Record("VEHICLE_FACILITY_VISUAL_WAIT template="+tmpl);
                         continue;
                     }
                 }
                 FacilityVisualRig& frig=ffound->second;
                 if(!frig.root) continue;
-                frig.root->setPosition(cb->rootNode->getPosition());
-                frig.root->setOrientation(cb->rootNode->getOrientation());
+                VehicleVisualUpdates::SyncRoot(frig.root,cb->rootNode);
                 UseableStuff* us=cb->getUseableStuff();
                 if(frig.kind==1)
                 {
                     const bool running=us && us->getPowerOutput()>0.5f;
+                    if(!VehicleVisualUpdates::AnimateCore(frig.coreInitialized,simDt,running,frig.spinSpeed)) continue;
                     const float targetSpin=running?1.0f:0.0f;
                     if(simDt>0.0f)
                     {
@@ -1581,6 +1727,7 @@
                         frig.steam[sk]->setOrientation(Ogre::Quaternion(Ogre::Radian(age*2.0f+sk), Ogre::Vector3::UNIT_Y));
                         frig.steam[sk]->setScale(puffScale*0.72f, puffScale*1.45f, puffScale*0.72f);
                     }
+                    frig.coreInitialized=true;
                 }
                 else if(frig.kind==2 && frig.glowEnt)
                 {
@@ -1593,4 +1740,6 @@
                 }
             }
         }
+        for(std::map<TargetKey,VisualFacilities>::iterator it=g_visualFacilities.begin();it!=g_visualFacilities.end();)
+            if(it->second.frame!=g_visualFrame) g_visualFacilities.erase(it++);else ++it;
     }

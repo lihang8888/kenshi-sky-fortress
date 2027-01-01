@@ -241,7 +241,7 @@
         const int diagY=(std::min)(view.height-diagH-12,dashY+dashH+12);
         g_diagStatusWindow=gui->createWidget<MyGUI::Window>("Kenshi_WindowCX",diagX,diagY,diagW,diagH,
             MyGUI::Align::Default,"Window","FloatingBaseDiagStatusWindow");
-        g_diagStatusWindow->setCaption(MyGUI::UString(L"船体状态与异常诊断 · 0.0.46.224"));
+        g_diagStatusWindow->setCaption(MyGUI::UString(L"船体状态与异常诊断 · 0.0.46.239"));
         g_diagStatusWindow->setMinSize(diagW,diagH);
         g_diagStatusWindow->setMaxSize(diagW,diagH);
         MyGUI::Widget* diagClient=g_diagStatusWindow->getClientWidget();
@@ -285,7 +285,7 @@
         g_hudSpeedMenu->setVisible(false);
         g_hudSpeedMenuVisible=false;
         // Layer 1b: Explicit Altitude Tier Dropdown + ±5m Fine Nudge (created last so it paints above all drawers)
-        g_hudAltMenu=gui->createWidget<MyGUI::Widget>("WhiteSkin",barX+hud.controls+154,barY+barH+2,116,138,MyGUI::Align::Default,"Window","FloatingBaseAltMenu");
+        g_hudAltMenu=gui->createWidget<MyGUI::Widget>("WhiteSkin",barX+hud.controls+154,barY+barH+2,116,104,MyGUI::Align::Default,"Window","FloatingBaseAltMenu");
         g_hudAltMenu->setColour(background);
         HudPanel(g_hudAltMenu,0,0,116,2,MyGUI::Colour(0.18f,0.62f,0.78f));
         ClickHandler menuHandlers[3]={SelectHudAltTier0,SelectHudAltTier1,SelectHudAltTier2};
@@ -295,9 +295,9 @@
             g_hudAltMenuBtns[i]=HudButton(g_hudAltMenu,5,5+i*32,106,28,menuDefaults[i],menuHandlers[i]);
             SetHudButtonFont(g_hudAltMenuBtns[i],15);
         }
-        g_hudAltDownBtn=HudButton(g_hudAltMenu,5,103,51,28,L"-5m",AltitudeDown);
+        g_hudAltDownBtn=HudButton(g_hudBar,hud.down,6,hud.NudgeWidth,30,L"-5m",AltitudeDown);
         SetHudButtonFont(g_hudAltDownBtn,14);
-        g_hudAltUpBtn=HudButton(g_hudAltMenu,60,103,51,28,L"+5m",AltitudeUp);
+        g_hudAltUpBtn=HudButton(g_hudBar,hud.up,6,hud.NudgeWidth,30,L"+5m",AltitudeUp);
         SetHudButtonFont(g_hudAltUpBtn,14);
         g_hudAltMenu->setVisible(false);
         g_hudAltMenuVisible=false;

@@ -72,7 +72,9 @@
             verified(false),activeWait(0),lastUpdate(GetTickCount()) {}
         bool same(Building* b,bool moved) const
         {
-            return b && root.getBuilding()==b && instance && b->getInstanceID()==instance && instance->uid==uid && NativeDeckCharacter::registry.get()==owner &&
+            return b && root.getBuilding()==b && DeckSave::SameLandingHull(uid,VehicleUID(b),
+                SaveIdentity(b->getHandle()),instance && b->getInstanceID()==instance,PersistentUID(b)) &&
+                NativeDeckCharacter::registry.get()==owner &&
                 source && owner->deck.sourceMesh()==source && fabs(rotation.Dot(b->getOrientation()))>0.999999f &&
                 fabs(b->pos.x-start.x)<0.001 && fabs(b->pos.z-start.z)<0.001 &&
                 (moved || fabs(b->pos.y-start.y)<0.001);

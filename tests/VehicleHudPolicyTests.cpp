@@ -18,8 +18,10 @@ int main()
                 hud.heading+hud.HeadingWidth+14<=hud.trend &&
                 hud.trend+hud.TrendWidth<=hud.alt && hud.alt+hud.AltWidth<=hud.width,
                 "instruments overflow");
+            Check(hud.alt+hud.AltWidth+4<=hud.down && hud.down+hud.NudgeWidth+4<=hud.up &&
+                hud.up+hud.NudgeWidth<=hud.width-6,"altitude nudges clipped");
             Check(hud.controls+528<=hud.width-6 && hud.buttonY+30<=hud.height-6 &&
-                (hud.buttonY>=40 || hud.alt+hud.AltWidth+8<=hud.controls),
+                (hud.buttonY>=40 || hud.up+hud.NudgeWidth+8<=hud.controls),
                 "control strip overlaps instruments");
             Check(hud.controls+59+118<=hud.width && hud.controls+154+116<=hud.width,
                 "dropdown clipping");
@@ -27,7 +29,7 @@ int main()
         Check(TrendLabel(1)[0]==L'^' && TrendLabel(-1)[0]==L'v' &&
               TrendLabel(0)[0]==L'-' && !TrendLabel(1)[1] && !TrendLabel(-1)[1] && !TrendLabel(0)[1],
               "ASCII climb, descent and level indicators");
-        std::puts("PASS 219 HUD widths 600-3840, speed/heading margins, trend and dropdowns");
+        std::puts("PASS 233 HUD widths 600-3840, speed/heading margins, trend and dropdowns");
         // Status classification (all 7 outcomes + warning priority)
         Check(ClassifyStatus(true, true, true, true, true, true) == STATUS_WARNING, "warning takes highest priority");
         Check(ClassifyStatus(false, true, false, false, false, false) == STATUS_UNMANNED, "no pilot -> unmanned");

@@ -9,8 +9,35 @@ static void check(bool cond,const char* reason)
 {
     if(!cond) { std::cerr<<"FAIL DeckWork "<<reason<<std::endl;std::exit(1); }
 }
+struct CountPeers
+{
+    int calls;
+    bool blocked;
+    CountPeers():calls(0),blocked(false) {}
+    bool operator()() { ++calls;return blocked; }
+};
 int main()
 {
+    {
+        MovementStallWatchdog stall;
+        CountPeers peers;
+        const Vector pos(1,2,3);
+        for(int i=0;i<600;++i)
+            check(!stall.tickWithPeers(false,pos,500,.1,peers,false),"idle member");
+        for(int i=0;i<600;++i)
+            check(!stall.tickWithPeers(true,Vector(i*2,2,3),500,.1,peers,false),"moving member");
+        check(peers.calls==0,"idle or moving crew should not scan peers");
+        stall.reset();
+        peers.blocked=true;
+        for(int i=0;i<6;++i)
+            check(!stall.tickWithPeers(true,pos,500,.1,peers,true),"early vertical check");
+        check(peers.calls==0 && stall.tickWithPeers(true,pos,500,.1,peers,true) && peers.calls==1,
+            "vertical stuck threshold");
+        for(int i=0;i<12;++i)
+            check(!stall.tickWithPeers(true,pos,500,.1,peers,true),"cooldown");
+        check(peers.calls==1,"cooldown skips scans");
+        std::cout<<"PASS lazy peer checks: 1200 idle/moving samples, vertical threshold and cooldown"<<std::endl;
+    }
     {
         ConstructionWatch site;
         check(!site.tick(false) && site.tick(false),"quiet construction site");

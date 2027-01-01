@@ -580,7 +580,7 @@
             if(bottomKnown)
             {
                 std::wostringstream alt;
-                alt<<std::fixed<<std::setprecision(1)<<VehicleAltitude::ToMeters(bottomAGL)<<L"m";
+                alt<<L"船底 "<<std::fixed<<std::setprecision(1)<<VehicleAltitude::ToMeters(bottomAGL)<<L"m";
                 SetText(g_hudAltText,alt.str());
             }
             else SetText(g_hudAltText,L"—");
@@ -624,7 +624,7 @@
         if(g_altPhase!=ALT_IDLE && g_altHeightRequest) hudDisplayAGL=g_altRequested;
         else if(!mooredNow && g_freeFlight.altitudeActive() && !g_terrainFollowOwnsAltitude && terrain && ref)
             hudDisplayAGL=g_freeFlight.altitudeGoal()+(reference.y-b->pos.y)-ground;
-        else if(terrain && ref) hudDisplayAGL=reference.y-ground;
+        else if(!mooredNow && !g_terrainFollowTargetSet && terrain && ref) hudDisplayAGL=reference.y-ground;
         const VehicleAltitude::MoorTier moorTier=VehicleAltitude::TierOfMoorDeckAGL(hudDisplayAGL);
         const VehicleHudPolicy::AltTier altTier=VehicleHudPolicy::TierOfAltitude(hudDisplayAGL);
         const bool altBtnAllowed=(enabled && !GroundLocked()) || canMoorAlt;
@@ -634,16 +634,10 @@
             g_hudAltBtn->setEnabled(altBtnAllowed);
             g_hudAltBtn->setStateSelected(g_hudAltMenuVisible);
             const wchar_t* arrow=g_hudAltMenuVisible?L" ▴":L" ▾";
-            if(mooredNow)
-            {
-                const wchar_t* ml=moorTier==VehicleAltitude::MOOR_TIER_LOW?L"低泊26m":(moorTier==VehicleAltitude::MOOR_TIER_HIGH?L"高泊55m":L"中泊38m");
-                SetText(g_hudAltBtn,std::wstring(ml)+arrow);
-            }
-            else
-            {
-                const wchar_t* al=altTier==VehicleHudPolicy::ALT_TIER_LOW?L"低空30m":(altTier==VehicleHudPolicy::ALT_TIER_HIGH?L"高空90m":L"中空55m");
-                SetText(g_hudAltBtn,std::wstring(al)+arrow);
-            }
+            std::wostringstream height;
+            height<<(mooredNow?L"泊高":L"甲板")<<std::fixed<<std::setprecision(0)
+                  <<VehicleAltitude::ToMeters(hudDisplayAGL)<<L"m"<<arrow;
+            SetText(g_hudAltBtn,height.str());
         }
         if(g_hudAltMenu)
         {
@@ -661,9 +655,9 @@
                 g_hudAltMenuBtns[i]->setEnabled(altBtnAllowed);
                 g_hudAltMenuBtns[i]->setStateSelected(activeIdx==i);
             }
-            if(g_hudAltDownBtn) g_hudAltDownBtn->setEnabled(altBtnAllowed);
-            if(g_hudAltUpBtn) g_hudAltUpBtn->setEnabled(altBtnAllowed);
         }
+        if(g_hudAltDownBtn) g_hudAltDownBtn->setEnabled(altBtnAllowed && !GangwayOpen());
+        if(g_hudAltUpBtn) g_hudAltUpBtn->setEnabled(altBtnAllowed && !GangwayOpen());
         if(g_hudBrakeBtn) g_hudBrakeBtn->setEnabled((enabled && (FlightMotionActive() || g_altPhase!=ALT_IDLE || g_pendingTakeoffAfterPrep)) || (baseControl && g_altMooredAdjust && g_altPhase!=ALT_IDLE));
         if(g_cameraFollowButton)
         {

@@ -2,28 +2,28 @@
     typedef std::pair<TargetKey,size_t> InteractionEntry;
     std::vector<InteractionEntry> g_interactionIndex;
 
-    // Index the much smaller set of current actions. Keep the deck order
-    // and native task ordering unchanged. A duplicate owner is inconclusive.
+    struct ApproachOwnerHash
+    {
+        size_t operator()(const TargetKey& key) const
+        {
+            // Slot is usually unique. Full handle equality resolves all collisions.
+            return key.values[3] * 2654435761U ^ key.values[4] ^ (key.values[1]<<7);
+        }
+    };
+    DeckInteractionFrame::OwnerIndex<TargetKey,ApproachOwnerHash> g_approachOwners;
     void PrepareDeckApproaches(DeckWorldStep& world)
     {
-        g_interactionIndex.clear();
+        bool indexed=false;
         for(size_t i=0;i<g_deckSteps.size();++i)
-            if(g_deckSteps[i]->hasInteraction)
-                g_interactionIndex.push_back(InteractionEntry(g_deckSteps[i]->interactionSubject,i));
-        if(g_interactionIndex.empty()) return;
-        std::sort(g_interactionIndex.begin(),g_interactionIndex.end());
-        for(size_t i=0;i<g_localMotion.stagedOwners.size();++i)
         {
-            const LocalFacilityMotion::VisualOwner& owner=g_localMotion.stagedOwners[i];
-            size_t j=std::lower_bound(g_interactionIndex.begin(),g_interactionIndex.end(),
-                InteractionEntry(owner.second,0))-g_interactionIndex.begin();
-            for(;j<g_interactionIndex.size() && g_interactionIndex[j].first==owner.second;++j)
+            DeckMemberStep& member=*g_deckSteps[i];
+            if(!member.hasInteraction) continue;
+            if(!indexed)
             {
-                DeckMemberStep& m=*g_deckSteps[g_interactionIndex[j].second];
-                if(m.approachSeen) { m.approach.prepared=false;continue; }
-                m.approachSeen=true;
-                m.prepareApproach(world.children[owner.first]);
+                g_approachOwners.sync(g_localMotion.stagedOwners);
+                indexed=true;
             }
+            g_approachOwners.prepare(member,world.children);
         }
     }
 
